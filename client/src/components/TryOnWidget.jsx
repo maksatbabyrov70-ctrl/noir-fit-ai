@@ -1,0 +1,148 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useApp } from '../lib/store.jsx';
+import { post } from '../lib/api.js';
+import { media } from '../lib/format.js';
+import { TryOnEngine } from '../lib/tryon-engine.js';
+import { QrModal } from './QrModal.jsx';
+import { IconClose, IconMinus, IconHeart, IconHeartFill, IconDownload, IconQr, IconCamera, IconSwitch } from './Icons.jsx';
+
+/**
+ * Плавающее окно виртуальной примерки поверх страницы товара (в стиле Try-On окна интернет-магазинов).
+ * Камера → силуэт «Отойдите назад» → фигура распознана → «проявление» в одежде.
+ * Окно перетаскивается, сворачивается и разворачивается; одежда меняется вместе с выбранным цветом.
+ */
+export default function TryOnWidget({ product, color, onClose }) {
+  const { t, tr, toast, errText, favIds, toggleFav } = useApp();
+  const videoRef = useRef(null);
+  const canvasRef = useRef(null);
+  const veilRef = useRef(null);
+  const engine = useRef(null);
+  const sessionRef = useRef(null);
+  const [cam, setCam] = useState({ starting: true });
+  const [stat, setStat] = useState({});
+  const [revealed, setRevealed] = useState(false);
+  const [veilDone, setVeilDone] = useState(false);
+  const [seconds, setSeconds] = useState(0);
+  const [mode, setMode] = useState('normal'); // normal | big | min
+  const [pos, setPos] = useState(() => ({ x: Math.max(16, Math.round(window.innerWidth * 0.07)), y: 96 }));
+  const [shot, setShot] = useState(null);
+  const [qr, setQr] = useState(false);
+  const drag = useRef(null);
+  const fav = favIds.has(product.id);
+
+  // камера и движок
+  useEffect(() => {
+    const eng = new TryOnEngine(videoRef.current, canvasRef.current, (s) => setStat((x) => ({ ...x, ...s })));
+    engine.current = eng;
+    eng.start('user').then(() => setCam({ ok: true })).catch((e) => setCam({ error: e.code || 'CAMERA_FAILED' }));
+    post('/api/tryon/sessions', { productId: product.id, colorId: color.id }).then((s) => { sessionRef.current = s; }).catch(() => {});
+    const timer = setInterval(() => setSeconds((x) => x + 1), 1000);
+    return () => { eng.stop(); clearInterval(timer); };
+  }, [product.id]);
+
+  // одежда = выбранный на странице цвет (реальное фото без фона, если загружено)
+  useEffect(() => {
+    if (!engine.current) return;
+    const cut = (color.images || []).find((i) => i.kind === 'cutout');
+    const official = !cut && (color.images || []).find((i) => i.kind === 'upload');
+    engine.current.setGarment(cut ? cut.url : official ? official.url : media(`/media/garment/${product.type}/${color.hex.slice(1)}.svg?view=flat`), product.type, color.hex, { productPhoto: !!(cut || official) }).catch(() => {});
+  }, [product.id, color.id]);
+
+  // «проявление»: когда фигура держится в кадре
+  useEffect(() => {
+    if (revealed || !stat.tracking || stat.hint === 'NO_BODY') return undefined;
+    const tm = setTimeout(() => {
+      setRevealed(true);
+      const el = veilRef.current;
+      if (!el) return;
+      const t0 = performance.now();
+      const step = (now) => {
+        const k = Math.min(1, (now - t0) / 1100);
+        const r = Math.round(k * k * 130);
+        el.style.webkitMaskImage = el.style.maskImage = `radial-gradient(circle at 50% 32%, transparent ${r}%, #000 ${r + 8}%)`;
+        if (k < 1) requestAnimationFrame(step); else setVeilDone(true);
+      };
+      requestAnimationFrame(step);
+    }, 600);
+    return () => clearTimeout(tm);
+  }, [stat.tracking, stat.hint, revealed]);
+
+  const onDown = (e) => {
+    if (mode === 'big' || e.target.closest('button')) return;
+    drag.current = { sx: e.clientX, sy: e.clientY, x: pos.x, y: pos.y };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const onMove = (e) => {
+    const d = drag.current;
+    if (!d) return;
+    setPos({ x: Math.max(4, Math.min(window.innerWidth - 120, d.x + e.clientX - d.sx)), y: Math.max(4, Math.min(window.innerHeight - 60, d.y + e.clientY - d.sy)) });
+  };
+  const save = async () => {
+    if (!engine.current || !cam.ok) return;
+    try {
+      const s = sessionRef.current || (sessionRef.current = await post('/api/tryon/sessions', { productId: product.id, colorId: color.id }));
+      const r = await post(`/api/m/${s.token}/results`, { image: engine.current.snapshot(), productId: product.id, colorId: color.id });
+      setShot(r);
+      toast(r.savedToAccount ? t('m.savedAccount') : t('m.savedSession'), 'ok');
+    } catch (e) { toast(errText(e), 'error'); }
+  };
+
+  const mm = String(Math.floor(seconds / 60)), ss = String(seconds % 60).padStart(2, '0');
+  const style = mode === 'big' ? {} : { left: pos.x, top: pos.y };
+  const hint = cam.ok && !stat.model ? (stat.modelError ? t(`cam.${stat.modelError}`) : t('m.loadingModel')) : stat.hint && stat.hint !== 'NO_BODY' ? t(`hint.${stat.hint}`) : null;
+
+  return createPortal(
+    <div className={`tow tow-${mode}`} style={style} role="dialog" aria-label={t('tow.title')}>
+      <div className="tow-head" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={() => { drag.current = null; }}>
+        <span className="tow-grip" aria-hidden="true" />
+        <span className="tow-title">Try-On <i>•</i> NOIR FIT AI</span>
+        <div className="tow-head-btns">
+          <button onClick={() => setMode(mode === 'min' ? 'normal' : 'min')} aria-label={t('tow.minimize')}><IconMinus size={16} /></button>
+          <button onClick={onClose} aria-label={t('common.close')}><IconClose size={16} /></button>
+        </div>
+      </div>
+      {mode !== 'min' && (
+        <div className="tow-body">
+          <video ref={videoRef} className="cam-video" playsInline muted />
+          <canvas ref={canvasRef} className="tow-canvas" />
+          {!veilDone && !cam.error && (
+            <div className="tow-veil" ref={veilRef}>
+              <svg viewBox="0 0 200 220" className="tow-sil" aria-hidden="true">
+                <path d="M100 20c20 0 34 16 34 36s-14 38-34 38-34-18-34-38 14-36 34-36Zm-38 86c10-6 22-8 38-8s28 2 38 8c22 12 34 34 38 62l4 52H20l4-52c4-28 16-50 38-62Z" fill="none" stroke="rgba(255,255,255,.55)" strokeWidth="1.6" />
+              </svg>
+              <span className="tow-step">{cam.ok ? (stat.tracking ? t('tow.hold') : t('tow.stepBack')) : t('m.cameraStarting')}</span>
+            </div>
+          )}
+          {cam.error && (
+            <div className="tow-error">
+              <IconCamera size={30} />
+              <strong>{t(`cam.${cam.error}`)}</strong>
+              <span>{t(`cam.${cam.error}.help`)}</span>
+              <button className="btn btn-sm btn-light" onClick={() => setQr(true)}><IconQr size={14} /> {t('tow.phone')}</button>
+            </div>
+          )}
+          {cam.ok && <span className="tow-time">{mm}:{ss}</span>}
+          {revealed && hint && <span className="tow-hint">{hint}</span>}
+          <div className="tow-side">
+            <button onClick={() => setMode(mode === 'big' ? 'normal' : 'big')} aria-label={t('tow.expand')} title={t('tow.expand')}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><path d={mode === 'big' ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5' : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'} /></svg>
+            </button>
+            <button onClick={save} aria-label={t('m.save')} title={t('m.save')}><IconDownload size={18} /></button>
+            <button onClick={() => toggleFav(product.id)} aria-label={t('nav.favorites')} title={t('nav.favorites')}>{fav ? <IconHeartFill size={18} /> : <IconHeart size={18} />}</button>
+            <button onClick={() => engine.current?.switchCamera().catch(() => {})} aria-label={t('m.switchCam')} title={t('m.switchCam')}><IconSwitch size={18} /></button>
+            <button onClick={() => setQr(true)} aria-label={t('tow.phone')} title={t('tow.phone')}><IconQr size={18} /></button>
+          </div>
+          <span className="tow-mark">NOIR FIT AI</span>
+          <div className="tow-foot"><span>{product.brand.name}</span> {tr(product.name)} · {tr(color.name)}</div>
+          {shot && (
+            <div className="tow-shot">
+              <img src={shot.image} alt="" />
+              <button onClick={() => setShot(null)} aria-label={t('common.close')}><IconClose size={14} /></button>
+            </div>
+          )}
+        </div>
+      )}
+      {qr && <QrModal product={product} colorId={color.id} onClose={() => setQr(false)} />}
+    </div>, document.body);
+}

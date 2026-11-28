@@ -1,0 +1,629 @@
+/**
+ * NOIR FIT AI — движок AR-превью примерки.
+ * Камера (getUserMedia) + MediaPipe Pose Landmarker (33 точки тела + маска фигуры) в браузере телефона.
+ * Одежда (силуэт товара в точном цвете варианта) деформируется по плечам/бёдрам/коленям/стопам в реальном времени.
+ *
+ * Важно: это AR-наложение по позе, а НЕ генеративная ИИ-примерка. Фотореалистичный результат
+ * даёт отдельный шаг «AI-примерка» (FASHN API на сервере).
+ */
+
+import { media } from './format.js';
+
+const MP_VERSIONS = ['1.2.3', '0.10.14'];
+const MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+
+// Индексы точек MediaPipe Pose
+const L = { nose: 0, lEar: 7, rEar: 8, lSh: 11, rSh: 12, lHip: 23, rHip: 24, lKnee: 25, rKnee: 26, lAnk: 27, rAnk: 28, lHeel: 29, rHeel: 30, lToe: 31, rToe: 32 };
+
+export const GROUP = {
+  tshirt: 'top', longsleeve: 'top', shirt: 'top', hoodie: 'top', jacket: 'top', puffer: 'top',
+  pants: 'pants', jeans: 'pants', shorts: 'shorts', skirt: 'skirt', dress: 'dress',
+  sneakers: 'shoes', boots: 'shoes', cap: 'cap', bag: 'bag', backpack: 'bag',
+};
+
+// Опорные точки на изображении изделия (viewBox 400×500)
+const ANCHOR = {
+  top: { a: [128, 86], b: [272, 86], end: 448, loose: 1.12, len: 1.2 },
+  dress: { a: [150, 68], b: [250, 68], end: 462, loose: 1.25, len: 1 },
+  pants: { a: [128, 56], b: [272, 56], end: 462, loose: 1.85 },
+  shorts: { a: [124, 112], b: [276, 112], end: 336, loose: 1.85 },
+  skirt: { a: [140, 116], b: [260, 116], end: 432, loose: 1.75 },
+};
+
+/**
+ * Предметное фото товара (белый фон, как на сайтах брендов) → вещь без фона для AR.
+ * 1) Заливка от краёв: светлый фон, связанный с краями кадра, становится прозрачным (белые детали внутри вещи остаются).
+ * 2) Вещь обрезается по границам и ставится в рамку 400×500 так, чтобы воротник/пояс совпали с опорными точками примерки.
+ */
+export function prepareProductPhoto(img, group = 'top') {
+  const maxSide = 1000;
+  const k0 = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+  const W = Math.round(img.naturalWidth * k0), H = Math.round(img.naturalHeight * k0);
+  const src = document.createElement('canvas'); src.width = W; src.height = H;
+  const sctx = src.getContext('2d', { willReadFrequently: true });
+  sctx.drawImage(img, 0, 0, W, H);
+  const id = sctx.getImageData(0, 0, W, H), d = id.data;
+  const corner = [0, W - 1, (H - 1) * W, H * W - 1].map((i) => d[i * 4 + 3]);
+  if (corner.every((a) => a > 200)) {
+    // фон ещё не прозрачный — убираем светлый фон заливкой от краёв
+    const isBg = (i) => { const r = d[i * 4], g = d[i * 4 + 1], b = d[i * 4 + 2]; return r > 228 && g > 228 && b > 228 && Math.max(r, g, b) - Math.min(r, g, b) < 24; };
+    const seen = new Uint8Array(W * H), q = new Int32Array(W * H);
+    let qh = 0, qt = 0;
+    const push = (i) => { if (!seen[i] && isBg(i)) { seen[i] = 1; q[qt++] = i; } };
+    for (let x = 0; x < W; x++) { push(x); push((H - 1) * W + x); }
+    for (let y = 0; y < H; y++) { push(y * W); push(y * W + W - 1); }
+    while (qh < qt) {
+      const i = q[qh++], x = i % W;
+      d[i * 4 + 3] = 0;
+      if (x > 0) push(i - 1); if (x < W - 1) push(i + 1);
+      if (i >= W) push(i - W); if (i < W * (H - 1)) push(i + W);
+    }
+    // замкнутые белые области (просвет между рукавом и корпусом) — тоже фон
+    const minArea = W * H * 0.0015;
+    for (let i0 = 0; i0 < W * H; i0++) {
+      if (seen[i0] || d[i0 * 4 + 3] === 0 || !isBg(i0)) continue;
+      qh = 0; qt = 0; seen[i0] = 1; q[qt++] = i0;
+      while (qh < qt) {
+        const i = q[qh++], x = i % W;
+        const nb = [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i >= W ? i - W : -1, i < W * (H - 1) ? i + W : -1];
+        for (const j of nb) if (j >= 0 && !seen[j] && isBg(j)) { seen[j] = 1; q[qt++] = j; }
+      }
+      if (qt >= minArea) for (let k = 0; k < qt; k++) d[q[k] * 4 + 3] = 0;
+      else for (let k = 0; k < qt; k++) seen[q[k]] = 0, seen[q[k]] = 2;
+    }
+    for (let i = 0; i < W * H; i++) if (seen[i] === 2) seen[i] = 0;
+    // мягкий край: светлые пиксели рядом с фоном — полупрозрачные
+    for (let i = 0; i < W * H; i++) {
+      if (seen[i] || d[i * 4 + 3] === 0) continue;
+      const x = i % W;
+      const near = (x > 0 && seen[i - 1]) || (x < W - 1 && seen[i + 1]) || (i >= W && seen[i - W]) || (i < W * (H - 1) && seen[i + W]);
+      if (near) { const l = (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2]) / 3; d[i * 4 + 3] = Math.max(60, Math.min(255, (255 - l) * 4)); }
+    }
+    sctx.putImageData(id, 0, 0);
+  }
+  // границы вещи
+  let x0 = W, y0 = H, x1 = 0, y1 = 0;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (d[(y * W + x) * 4 + 3] > 40) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  if (x1 <= x0 || y1 <= y0) { x0 = 0; y0 = 0; x1 = W - 1; y1 = H - 1; }
+  const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+  // целевая рамка в координатах 400×500 (как у нарисованных вещей)
+  const box = { top: [60, 60, 280, 392], dress: [60, 58, 280, 404], pants: [110, 54, 180, 408], shorts: [104, 110, 192, 230], skirt: [70, 112, 260, 320] }[group] || [40, 40, 320, 420];
+  const [bx, by, bwT, bhT] = box;
+  const s = Math.min(bwT / bw, bhT / bh);
+  const out = document.createElement('canvas'); out.width = 800; out.height = 1000;
+  const octx = out.getContext('2d');
+  const dw = bw * s, dh = bh * s;
+  octx.drawImage(src, x0, y0, bw, bh, (bx + (bwT - dw) / 2) * 2, by * 2, dw * 2, dh * 2);
+  out.box = { x: bx + (bwT - dw) / 2, y: by, w: dw, h: dh }; // где вещь лежит в рамке 400×500
+  return out;
+}
+
+export class CameraError extends Error { constructor(code) { super(code); this.code = code; } }
+
+let mpPromise = null;
+async function loadMediaPipe() {
+  if (mpPromise) return mpPromise;
+  mpPromise = (async () => {
+    let lastErr;
+    for (const v of MP_VERSIONS) {
+      const base = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${v}`;
+      try {
+        const url = `${base}/vision_bundle.mjs`;
+        const mod = await import(/* webpackIgnore: true */ url);
+        const fileset = await mod.FilesetResolver.forVisionTasks(`${base}/wasm`);
+        for (const delegate of ['GPU', 'CPU']) {
+          try {
+            return await mod.PoseLandmarker.createFromOptions(fileset, {
+              baseOptions: { modelAssetPath: MODEL_URL, delegate },
+              runningMode: 'VIDEO', numPoses: 1, outputSegmentationMasks: true,
+              minPoseDetectionConfidence: 0.5, minTrackingConfidence: 0.5,
+            });
+          } catch (e) { lastErr = e; }
+        }
+      } catch (e) { lastErr = e; }
+    }
+    mpPromise = null;
+    throw new CameraError(lastErr && /fetch|network|import/i.test(String(lastErr)) ? 'MODEL_NETWORK' : 'MODEL_FAILED');
+  })();
+  return mpPromise;
+}
+
+export function loadImage(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('IMG'));
+    img.src = src;
+  });
+}
+
+export class TryOnEngine {
+  constructor(video, canvas, onStatus) {
+    this.video = video; this.canvas = canvas; this.ctx = canvas.getContext('2d');
+    this.onStatus = onStatus || (() => {});
+    this.facing = 'user'; this.stream = null; this.landmarker = null;
+    this.garment = null; this.group = 'top'; this.raf = 0; this.running = false;
+    this.smooth = null; this.showSkeleton = false; this.showSilhouette = false; this.fit = true; this.maskAt = 0;
+    this.lastTs = -1; this.frames = 0; this.fpsAt = performance.now(); this.fps = 0;
+    this.maskCanvas = document.createElement('canvas');
+  }
+
+  static check() {
+    if (!window.isSecureContext) throw new CameraError('INSECURE');
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new CameraError('NO_CAMERA_API');
+  }
+
+  async start(facing = this.facing) {
+    TryOnEngine.check();
+    this.facing = facing;
+    this.stopStream();
+    try {
+      this.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } } });
+    } catch (e) {
+      const map = { NotAllowedError: 'DENIED', SecurityError: 'DENIED', NotFoundError: 'NOT_FOUND', OverconstrainedError: 'NOT_FOUND', NotReadableError: 'BUSY' };
+      throw new CameraError(map[e.name] || 'CAMERA_FAILED');
+    }
+    this.video.srcObject = this.stream;
+    this.video.muted = true; this.video.playsInline = true;
+    await this.video.play().catch(() => {});
+    if (!this.running) { this.running = true; this.loop(); }
+    this.onStatus({ camera: true, facing });
+    try {
+      this.landmarker = window.__NOIR_TEST_LANDMARKER || await loadMediaPipe();
+      this.onStatus({ model: true });
+    } catch (e) {
+      this.onStatus({ model: false, modelError: e.code || 'MODEL_FAILED' });
+    }
+  }
+
+  async switchCamera() { await this.start(this.facing === 'user' ? 'environment' : 'user'); }
+
+  stopStream() { if (this.stream) { this.stream.getTracks().forEach((t) => t.stop()); this.stream = null; } }
+  stop() { this.running = false; cancelAnimationFrame(this.raf); this.stopStream(); }
+
+  /**
+   * Загружает изделие и заранее растеризует его (быстрее, чем рисовать SVG каждый кадр).
+   * src — силуэт товара или реальное фото без фона (PNG), hex — цвет варианта для «ткани».
+   */
+  async setGarment(src, type, hex, { productPhoto = false } = {}) {
+    this.group = GROUP[type] || 'top';
+    this.garmentType = type;
+    const img = await loadImage(src);
+    this.fabric = hex || '#777777';
+    if (productPhoto) { this.garment = prepareProductPhoto(img, this.group); this.photoBox = this.garment.box; return; }
+    this.photoBox = null;
+    const c = document.createElement('canvas');
+    c.width = 800; c.height = 1000;
+    const k = Math.min(800 / (img.naturalWidth || 400), 1000 / (img.naturalHeight || 500));
+    const w = (img.naturalWidth || 400) * k, h = (img.naturalHeight || 500) * k;
+    c.getContext('2d').drawImage(img, (800 - w) / 2, (1000 - h) / 2, w, h);
+    this.garment = c;
+  }
+
+  /** Геометрия «cover» видео внутри холста */
+  layout() {
+    const c = this.canvas, v = this.video;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = Math.round(c.clientWidth * dpr), h = Math.round(c.clientHeight * dpr);
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    const vw = v.videoWidth || 1, vh = v.videoHeight || 1;
+    const s = Math.max(w / vw, h / vh);
+    return { w, h, vw, vh, s, dx: (w - vw * s) / 2, dy: (h - vh * s) / 2, mirror: this.facing === 'user' };
+  }
+  toScreen(p, g) {
+    let x = g.dx + p.x * g.vw * g.s;
+    const y = g.dy + p.y * g.vh * g.s;
+    if (g.mirror) x = g.w - x;
+    return { x, y, v: p.visibility ?? 1 };
+  }
+  /** Рисует картинку в координатах видео (с учётом зеркала и «cover») */
+  drawVideoSpace(ctx, src, g) {
+    ctx.save();
+    if (g.mirror) { ctx.translate(g.w, 0); ctx.scale(-1, 1); }
+    ctx.drawImage(src, g.dx, g.dy, g.vw * g.s, g.vh * g.s);
+    ctx.restore();
+  }
+  layers(g) {
+    if (!this.layer) { this.layer = document.createElement('canvas'); this.shadeC = document.createElement('canvas'); }
+    [this.layer, this.shadeC].forEach((c) => { if (c.width !== g.w || c.height !== g.h) { c.width = g.w; c.height = g.h; } });
+    return [this.layer.getContext('2d'), this.shadeC.getContext('2d')];
+  }
+
+  loop() {
+    if (!this.running) return;
+    this.raf = requestAnimationFrame(() => this.loop());
+    const v = this.video;
+    if (v.readyState < 2) return;
+    const g = this.layout();
+    const ctx = this.ctx;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, g.w, g.h);
+    this.drawVideoSpace(ctx, v, g);
+
+    let status = { tracking: false };
+    if (this.landmarker && v.currentTime !== this.lastTs) {
+      this.lastTs = v.currentTime;
+      let res;
+      try { res = this.landmarker.detectForVideo(v, performance.now()); } catch { res = null; }
+      const lm = res && res.landmarks && res.landmarks[0];
+      if (res && res.segmentationMasks && res.segmentationMasks[0]) {
+        const mask = res.segmentationMasks[0];
+        if (lm) this.updateMask(mask);
+        try { mask.close(); } catch { /* old API */ }
+      }
+      if (lm) {
+        this.smooth = this.smooth ? lm.map((p, i) => ({ x: this.smooth[i].x * 0.4 + p.x * 0.6, y: this.smooth[i].y * 0.4 + p.y * 0.6, visibility: p.visibility })) : lm;
+        this.lastPose = performance.now();
+      } else if (this.lastPose && performance.now() - this.lastPose > 400) { this.smooth = null; this.maskAt = 0; }
+    }
+    if (this.showSilhouette && this.maskAt) { ctx.save(); ctx.globalAlpha = 0.35; this.drawVideoSpace(ctx, this.maskCanvas, g); ctx.restore(); }
+    if (this.smooth) {
+      const P = this.smooth.map((p) => this.toScreen(p, g));
+      const hint = this.drawGarment(P, g);
+      if (this.showSkeleton) this.drawSkeleton(P);
+      status = { tracking: true, hint, fitted: this.lastFitted };
+    } else if (this.landmarker) status = { tracking: false, hint: 'NO_BODY' };
+
+    this.frames++;
+    const now = performance.now();
+    if (now - this.fpsAt > 1000) { this.fps = Math.round((this.frames * 1000) / (now - this.fpsAt)); this.frames = 0; this.fpsAt = now; this.onStatus({ ...status, fps: this.fps }); }
+  }
+
+  /** Маска фигуры: белый с прозрачностью = уверенность модели (мягкие края) */
+  updateMask(mask) {
+    let data;
+    try { data = mask.getAsFloat32Array(); } catch { return; }
+    const mw = mask.width, mh = mask.height, mc = this.maskCanvas;
+    if (mc.width !== mw || mc.height !== mh) { mc.width = mw; mc.height = mh; this.maskImg = null; }
+    const mctx = mc.getContext('2d');
+    if (!this.maskImg) { this.maskImg = mctx.createImageData(mw, mh); const d = this.maskImg.data; for (let i = 0; i < d.length; i += 4) { d[i] = 255; d[i + 1] = 255; d[i + 2] = 255; } }
+    const d = this.maskImg.data;
+    for (let i = 0; i < data.length; i++) { const a = (data[i] - 0.3) / 0.35; d[i * 4 + 3] = a <= 0 ? 0 : a >= 1 ? 255 : a * 255; }
+    mctx.putImageData(this.maskImg, 0, 0);
+    this.maskAt = performance.now();
+  }
+
+  drawSkeleton(P) {
+    const pairs = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28], [27, 31], [28, 32]];
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.lineWidth = 2;
+    pairs.forEach(([a, b]) => { if (P[a].v > 0.5 && P[b].v > 0.5) { ctx.beginPath(); ctx.moveTo(P[a].x, P[a].y); ctx.lineTo(P[b].x, P[b].y); ctx.stroke(); } });
+    ctx.fillStyle = '#fff';
+    P.forEach((p, i) => { if (i > 10 && p.v > 0.5) { ctx.beginPath(); ctx.arc(p.x, p.y, 4, 0, Math.PI * 2); ctx.fill(); } });
+    ctx.restore();
+  }
+
+  /** Аффинное наложение изображения изделия: отрезок a→b картинки на отрезок A→B экрана */
+  place(ctx, imgA, imgB, A, B, endY, lenPx, loose, alpha = 0.97) {
+    let a = A, b = B;
+    if (b.x < a.x) { const t = a; a = b; b = t; }
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    const ux = dx / dist, uy = dy / dist;
+    const sx = (dist * loose) / (imgB[0] - imgA[0]);
+    const sy = lenPx / (endY - imgA[1]);
+    const cx = (imgA[0] + imgB[0]) / 2, cy = imgA[1];
+    ctx.save();
+    ctx.setTransform(ux * sx, uy * sx, -uy * sy, ux * sy, (a.x + b.x) / 2, (a.y + b.y) / 2);
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(this.garment, -cx, -cy, 400, 500);
+    ctx.restore();
+  }
+
+  /** «Ткань»: заливка частей тела цветом изделия — потом обрезается по маске фигуры */
+  fabricFill(ctx, poly, strokes) {
+    ctx.save();
+    ctx.fillStyle = this.fabric; ctx.strokeStyle = this.fabric;
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    if (poly) { ctx.beginPath(); poly.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.closePath(); ctx.fill(); }
+    strokes.forEach(({ pts, w }) => { ctx.lineWidth = w; ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.stroke(); });
+    ctx.restore();
+  }
+
+  drawGarment(P, g) {
+    if (!this.garment) return null;
+    const vis = (...ids) => ids.every((i) => P[i].v > 0.45);
+    const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+    const d = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
+    const add = (p, v, k) => ({ x: p.x + v.x * k, y: p.y + v.y * k });
+    const lerp = (p, q, k) => ({ x: p.x + (q.x - p.x) * k, y: p.y + (q.y - p.y) * k });
+    const grp = this.group;
+    const fitMode = this.fit !== false && this.maskAt && performance.now() - this.maskAt < 400 && ['top', 'pants', 'shorts'].includes(grp);
+    this.lastFitted = !!fitMode;
+    const [lctx, sctx] = fitMode ? this.layers(g) : [this.ctx, null];
+    if (fitMode) { lctx.setTransform(1, 0, 0, 1, 0, 0); lctx.clearRect(0, 0, g.w, g.h); }
+    let hint = null;
+
+    if (grp === 'top' || grp === 'dress') {
+      if (!vis(L.lSh, L.rSh)) return 'SHOULDERS';
+      let A = P[L.lSh], B = P[L.rSh];
+      if (B.x < A.x) { const t = A; A = B; B = t; }
+      const sw = d(A, B);
+      const u = { x: (B.x - A.x) / sw, y: (B.y - A.y) / sw }, n = { x: -u.y, y: u.x };
+      const sh = mid(A, B);
+      const hasHips = vis(L.lHip, L.rHip);
+      const hip = hasHips ? mid(P[L.lHip], P[L.rHip]) : add(sh, n, sw * 1.55);
+      const torso = d(sh, hip);
+      if (!hasHips) hint = 'STEP_BACK';
+      const long = ['longsleeve', 'shirt', 'hoodie', 'jacket', 'puffer'].includes(this.garmentType);
+      const hem = { tshirt: 0.12, longsleeve: 0.12, shirt: 0.16, hoodie: 0.14, jacket: 0.24, puffer: 0.2 }[this.garmentType] ?? 0.14;
+      if (fitMode && grp === 'top') {
+        // корпус: от плеч до низа изделия, шире тела — лишнее срежет маска
+        const top = -sw * 0.1, bottom = torso * (1 + hem);
+        const poly = [add(add(sh, u, -sw * 0.85), n, top), add(add(sh, u, sw * 0.85), n, top), add(add(sh, u, sw * 0.9), n, bottom), add(add(sh, u, -sw * 0.9), n, bottom)];
+        // рукава идут вдоль рук
+        const strokes = [];
+        [[L.lSh, 13, 15], [L.rSh, 14, 16]].forEach(([s, e, w]) => {
+          if (!vis(s, e)) return;
+          const S = P[s], E = P[e];
+          const W = P[w].v > 0.4 ? P[w] : add(E, { x: E.x - S.x, y: E.y - S.y }, 0.9);
+          if (long) strokes.push({ pts: [S, E], w: sw * 0.5 }, { pts: [E, lerp(E, W, 0.92)], w: sw * 0.42 });
+          else strokes.push({ pts: [S, lerp(S, E, 0.55)], w: sw * 0.55 });
+        });
+        this.fabricFill(lctx, poly, this.photoBox ? [] : strokes); // у фото-вещи рукава свои, сплошные полосы не нужны
+      }
+      if (this.photoBox && grp === 'top') {
+        this.drawPhotoTop(lctx, P, { A, B, u, n, sw, torso, hem, long, fitMode });
+        return this.finishFit(fitMode, g, lctx, sctx, hint, 0.28);
+      }
+      const an = ANCHOR[grp];
+      let len = torso * (grp === 'top' ? 1 + hem : an.len);
+      if (grp === 'dress') len = vis(L.lKnee, L.rKnee) ? d(sh, mid(P[L.lKnee], P[L.rKnee])) * 1.12 : torso * 2.1;
+      const lift = sw * 0.08;
+      this.place(lctx, an.a, an.b, add(A, n, -lift), add(B, n, -lift), an.end, len + lift, fitMode ? 1.3 : an.loose, fitMode ? 0.92 : 0.97);
+    } else if (grp === 'pants' || grp === 'shorts' || grp === 'skirt') {
+      if (!vis(L.lHip, L.rHip)) return 'STEP_BACK';
+      let A = P[L.lHip], B = P[L.rHip];
+      if (B.x < A.x) { const t = A; A = B; B = t; }
+      const hw = d(A, B);
+      const u = { x: (B.x - A.x) / hw, y: (B.y - A.y) / hw }, n = { x: -u.y, y: u.x };
+      const hip = mid(A, B);
+      const knees = vis(L.lKnee, L.rKnee);
+      const thigh = knees ? d(hip, mid(P[L.lKnee], P[L.rKnee])) : hw * 2.4;
+      const raise = thigh * 0.22;
+      const ankles = vis(L.lAnk, L.rAnk);
+      if (grp === 'pants' && !ankles) hint = 'FULL_BODY';
+      if (fitMode) {
+        const poly = [add(add(hip, u, -hw * 1.1), n, -raise), add(add(hip, u, hw * 1.1), n, -raise), add(add(hip, u, hw * 1.1), n, thigh * 0.35), add(add(hip, u, -hw * 1.1), n, thigh * 0.35)];
+        const strokes = [];
+        [[L.lHip, L.lKnee, L.lAnk], [L.rHip, L.rKnee, L.rAnk]].forEach(([h, k, a]) => {
+          if (P[k].v < 0.4) return;
+          if (grp === 'shorts') strokes.push({ pts: [P[h], lerp(P[h], P[k], 0.8)], w: hw * 1.15 });
+          else strokes.push({ pts: [P[h], P[k], P[a].v > 0.4 ? P[a] : add(P[k], { x: P[k].x - P[h].x, y: P[k].y - P[h].y }, 1)], w: hw * 1.05 });
+        });
+        this.fabricFill(lctx, poly, strokes);
+      }
+      let len;
+      if (grp === 'pants') len = (ankles ? d(hip, mid(P[L.lAnk], P[L.rAnk])) * 1.04 : thigh * 2.1) + raise;
+      else if (grp === 'shorts') len = thigh * 0.8 + raise;
+      else len = thigh * 1.15 + raise;
+      const an = ANCHOR[grp];
+      this.place(lctx, an.a, an.b, add(A, n, -raise), add(B, n, -raise), an.end, len, fitMode ? 2 : an.loose, fitMode ? 0.9 : 0.97);
+    } else if (grp === 'shoes') {
+      let drawn = 0;
+      [[L.lHeel, L.lToe], [L.rHeel, L.rToe]].forEach(([h, t]) => {
+        if (!vis(h, t)) return;
+        const H = P[h], T = P[t];
+        const len = d(H, T) * 1.6;
+        const ang = Math.atan2(T.y - H.y, T.x - H.x);
+        const flip = T.x < H.x;
+        const ctx = this.ctx;
+        ctx.save();
+        ctx.translate((H.x + T.x) / 2, (H.y + T.y) / 2);
+        ctx.rotate(flip ? ang + Math.PI : ang);
+        if (flip) ctx.scale(-1, 1);
+        const s = len / 326;
+        ctx.scale(s, s);
+        ctx.drawImage(this.garment, -207, -300, 400, 500);
+        ctx.restore();
+        drawn++;
+      });
+      return drawn ? null : 'FEET';
+    } else if (grp === 'cap') {
+      if (!vis(L.lEar, L.rEar)) return 'FACE';
+      const A = P[L.lEar], B = P[L.rEar];
+      const w = d(A, B) * 1.55;
+      const ang = Math.atan2(B.y - A.y, B.x - A.x) + (B.x < A.x ? Math.PI : 0);
+      const ctx = this.ctx;
+      ctx.save();
+      ctx.translate((A.x + B.x) / 2, (A.y + B.y) / 2 - w * 0.18);
+      ctx.rotate(ang);
+      const s = w / 200;
+      ctx.scale(s, s);
+      ctx.drawImage(this.garment, -200, -300, 400, 500);
+      ctx.restore();
+      return null;
+    } else if (grp === 'bag') {
+      if (!vis(L.lSh, L.rSh)) return 'SHOULDERS';
+      const right = P[L.lSh].x > P[L.rSh].x ? P[L.lSh] : P[L.rSh];
+      const torso = vis(L.lHip, L.rHip) ? d(mid(P[L.lSh], P[L.rSh]), mid(P[L.lHip], P[L.rHip])) : d(P[L.lSh], P[L.rSh]) * 1.45;
+      const s = (torso * 1.05) / 350;
+      const ctx = this.ctx;
+      ctx.save();
+      ctx.translate(right.x + torso * 0.08, right.y);
+      ctx.scale(s, s);
+      ctx.drawImage(this.garment, -200, -80, 400, 500);
+      ctx.restore();
+      return null;
+    }
+
+    return this.finishFit(fitMode, g, lctx, sctx, hint, 0.5);
+  }
+
+  /**
+   * Настоящее фото вещи на теле: корпус ставится по плечам и бёдрам,
+   * а рукава вырезаются из фото и «сгибаются» по руке (плечо → локоть → запястье).
+   */
+  drawPhotoTop(ctx, P, { A, B, u, n, sw, torso, hem, long }) {
+    const bx = this.photoBox;
+    const add = (p, v, k) => ({ x: p.x + v.x * k, y: p.y + v.y * k });
+    const lerp = (p, q, k) => ({ x: p.x + (q.x - p.x) * k, y: p.y + (q.y - p.y) * k });
+    // опорные точки на фото (доли от рамки вещи — подходят для курток, худи, футболок)
+    const shY = bx.y + bx.h * 0.075;
+    const sL = { x: bx.x + bx.w * 0.25, y: shY }, sR = { x: bx.x + bx.w * 0.75, y: shY };
+    const lift = sw * 0.1;
+    const len = torso * (1 + hem) + lift;
+    // корпус (без рукавов)
+    {
+      const a = add(A, n, -lift), b = add(B, n, -lift);
+      const k = (sw * 1.12) / (sR.x - sL.x);
+      const ky = len / (bx.y + bx.h - shY);
+      const ang = Math.atan2(u.y, u.x);
+      ctx.save();
+      ctx.translate((a.x + b.x) / 2, (a.y + b.y) / 2);
+      ctx.rotate(ang);
+      ctx.scale(k, ky);
+      ctx.translate(-(sL.x + sR.x) / 2, -shY);
+      ctx.beginPath(); ctx.rect(bx.x + bx.w * 0.2, bx.y - 10, bx.w * 0.6, bx.h + 20); ctx.clip();
+      ctx.drawImage(this.garment, 0, 0, 400, 500);
+      ctx.restore();
+    }
+    // рукава: левый на фото ↔ левое на экране плечо
+    const arms = [[L.lSh, 13, 15], [L.rSh, 14, 16]].sort((p, q) => P[p[0]].x - P[q[0]].x);
+    const srcW = bx.w * 0.2;
+    const srcSleeve = [
+      { s: { x: bx.x + bx.w * 0.2, y: shY + bx.h * 0.03 }, w: { x: bx.x + bx.w * 0.1, y: bx.y + bx.h * (long ? 0.8 : 0.3) } },
+      { s: { x: bx.x + bx.w * 0.8, y: shY + bx.h * 0.03 }, w: { x: bx.x + bx.w * 0.9, y: bx.y + bx.h * (long ? 0.8 : 0.3) } },
+    ];
+    arms.forEach(([si, ei, wi], side) => {
+      if (P[si].v < 0.45) return;
+      const S = P[si];
+      // локоть за кадром (селфи) — рука считается опущенной вдоль тела, лишнее срежет силуэт
+      const elbowSeen = P[ei].v >= 0.45;
+      const E = elbowSeen ? P[ei] : add(add(S, n, sw * 0.8), u, (side === 0 ? -1 : 1) * sw * 0.06);
+      const W = elbowSeen && P[wi].v > 0.4 ? P[wi] : add(E, { x: E.x - S.x, y: E.y - S.y }, 0.9);
+      const src = srcSleeve[side];
+      const srcM = lerp(src.s, src.w, 0.5);
+      const S2 = lerp(S, E, -0.04);
+      const segs = long ? [[src.s, srcM, S2, E, sw * 0.5, -0.15, 0.06], [srcM, src.w, E, lerp(E, W, 0.95), sw * 0.42, 0, 0.1]] : [[src.s, src.w, S2, lerp(S, E, 0.55), sw * 0.55, -0.15, 0.08]];
+      segs.forEach(([sa, sb, da, db, dw, pre, post]) => this.mapStrip(ctx, sa, sb, srcW, da, db, dw, pre, post));
+    });
+  }
+
+  /** Полоса фото вдоль оси sa→sb (ширина sw) переносится на ось da→db (ширина dw) */
+  mapStrip(ctx, sa, sb, sw, da, db, dw, pre = 0, post = 0) {
+    const sl = Math.hypot(sb.x - sa.x, sb.y - sa.y) || 1, dl = Math.hypot(db.x - da.x, db.y - da.y) || 1;
+    const as = Math.atan2(sb.y - sa.y, sb.x - sa.x), ad = Math.atan2(db.y - da.y, db.x - da.x);
+    ctx.save();
+    ctx.translate(da.x, da.y);
+    ctx.rotate(ad);
+    ctx.scale(dl / sl, dw / sw);
+    ctx.beginPath(); ctx.rect(sl * pre, -sw * 0.56, sl * (1 - pre + post), sw * 1.12); ctx.clip();
+    ctx.rotate(-as);
+    ctx.translate(-sa.x, -sa.y);
+    ctx.drawImage(this.garment, 0, 0, 400, 500);
+    ctx.restore();
+  }
+
+  finishFit(fitMode, g, lctx, sctx, hint, shade) {
+    if (fitMode) {
+      // 1) обрезаем одежду по силуэту тела — она «прилегает» к фигуре
+      lctx.save();
+      lctx.globalCompositeOperation = 'destination-in';
+      lctx.filter = 'blur(2px)';
+      this.drawVideoSpace(lctx, this.maskCanvas, g);
+      lctx.restore();
+      // 2) переносим свет и складки с реального кадра на ткань
+      sctx.setTransform(1, 0, 0, 1, 0, 0);
+      sctx.clearRect(0, 0, g.w, g.h);
+      sctx.globalCompositeOperation = 'source-over'; sctx.globalAlpha = 1; sctx.filter = 'none';
+      sctx.drawImage(this.layer, 0, 0);
+      sctx.save();
+      sctx.globalCompositeOperation = 'multiply';
+      sctx.globalAlpha = shade;
+      sctx.filter = 'grayscale(1) contrast(1.35) brightness(1.3)';
+      this.drawVideoSpace(sctx, this.video, g);
+      sctx.restore();
+      sctx.save();
+      sctx.globalCompositeOperation = 'destination-in';
+      sctx.drawImage(this.layer, 0, 0);
+      sctx.restore();
+      this.ctx.drawImage(this.shadeC, 0, 0);
+    }
+    return hint;
+  }
+
+  /** Кадр с наложением (AR-результат) */
+  snapshot(type = 'image/jpeg', q = 0.9) { return this.canvas.toDataURL(type, q); }
+
+  /** Чистый кадр камеры без наложения — для AI-генерации */
+  rawFrame(maxSide = 1024) {
+    const v = this.video;
+    const k = Math.min(1, maxSide / Math.max(v.videoWidth, v.videoHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(v.videoWidth * k); c.height = Math.round(v.videoHeight * k);
+    const ctx = c.getContext('2d');
+    if (this.facing === 'user') { ctx.translate(c.width, 0); ctx.scale(-1, 1); }
+    ctx.drawImage(v, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.9);
+  }
+}
+
+/** Изображение изделия для AI: реальное фото варианта (если загружено) или силуэт в цвете варианта на белом фоне */
+export async function garmentForAi(product, color) {
+  const real = color.images.find((i) => i.kind === 'cutout') || color.images.find((i) => i.kind === 'upload') || color.images.find((i) => i.kind === 'photo');
+  const src = real ? real.url : media(`/media/garment/${product.type}/${color.hex.slice(1)}.svg?view=flat`);
+  const img = await loadImage(src);
+  const c = document.createElement('canvas');
+  c.width = 768; c.height = 960;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, c.width, c.height);
+  const s = Math.min(c.width / (img.naturalWidth || 400), c.height / (img.naturalHeight || 500));
+  const w = (img.naturalWidth || 400) * s, h = (img.naturalHeight || 500) * s;
+  ctx.drawImage(img, (c.width - w) / 2, (c.height - h) / 2, w, h);
+  return c.toDataURL('image/jpeg', 0.92);
+}
+
+/** Что надевать: PNG без фона → официальное фото (фон уберётся) → нарисованная вещь */
+export function garmentSource(product, color) {
+  const imgs = (color && color.images) || [];
+  const cut = imgs.find((i) => i.kind === 'cutout');
+  const official = !cut && imgs.find((i) => i.kind === 'upload');
+  if (cut || official) return { src: (cut || official).url, productPhoto: true };
+  return { src: `/media/garment/${product.type}/${color.hex.slice(1)}.svg?view=flat`, productPhoto: false };
+}
+
+/** Вещь, подготовленная для ручной примерки по фото (без фона, рамка 4:5) */
+export async function garmentPreview(src, type, productPhoto) {
+  if (!productPhoto) return src;
+  const img = await loadImage(src);
+  return prepareProductPhoto(img, GROUP[type] || 'top').toDataURL('image/png');
+}
+
+/**
+ * AI-посадка на фото: нейросеть находит 33 точки тела и силуэт человека на снимке,
+ * затем вещь садится по плечам, рукавам и талии, обрезается по фигуре и получает свет с фото.
+ * Возвращает { ok, image } или { ok: false, code } — тогда остаётся ручная посадка.
+ */
+export async function fitOnPhoto(photoSrc, { src, type, hex, productPhoto }) {
+  let landmarker;
+  try { landmarker = window.__NOIR_TEST_LANDMARKER || await loadMediaPipe(); } catch (e) { return { ok: false, code: e.code || 'MODEL_FAILED' }; }
+  const img = await loadImage(photoSrc);
+  const k = Math.min(1, 1280 / Math.max(img.naturalWidth, img.naturalHeight));
+  const w = Math.round(img.naturalWidth * k), h = Math.round(img.naturalHeight * k);
+  const frame = document.createElement('canvas'); frame.width = w; frame.height = h;
+  frame.getContext('2d').drawImage(img, 0, 0, w, h);
+  frame.videoWidth = w; frame.videoHeight = h; // «видео» из одного кадра
+  const out = document.createElement('canvas'); out.width = w; out.height = h;
+  const engine = new TryOnEngine(frame, out);
+  engine.facing = 'environment';
+  const g = { w, h, vw: w, vh: h, s: 1, dx: 0, dy: 0, mirror: false };
+  engine.layout = () => g;
+  await engine.setGarment(src, type, hex, { productPhoto });
+  let res;
+  try { res = landmarker.detectForVideo(frame, (fitOnPhoto.ts = Math.max((fitOnPhoto.ts || 0) + 1, performance.now()))); } catch { return { ok: false, code: 'MODEL_FAILED' }; }
+  const lm = res && res.landmarks && res.landmarks[0];
+  const mask = res && res.segmentationMasks && res.segmentationMasks[0];
+  if (lm && mask) engine.updateMask(mask);
+  try { mask && mask.close && mask.close(); } catch { /* old API */ }
+  if (!lm) return { ok: false, code: 'NO_BODY' };
+  const P = lm.map((p) => engine.toScreen(p, g));
+  const ctx = out.getContext('2d');
+  ctx.drawImage(frame, 0, 0, w, h);
+  const hint = engine.drawGarment(P, g);
+  if (hint === 'SHOULDERS' || hint === 'STEP_BACK' && GROUP[type] !== 'top' || hint === 'FULL_BODY' || hint === 'FEET' || hint === 'FACE') return { ok: false, code: 'POSE_' + hint };
+  return { ok: true, image: out.toDataURL('image/jpeg', 0.92), hint };
+}

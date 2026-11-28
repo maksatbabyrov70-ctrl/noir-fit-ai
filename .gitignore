@@ -1,0 +1,6 @@
+node_modules/
+data/
+certs/
+.env
+public/uploads/*
+!public/uploads/.gitkeep

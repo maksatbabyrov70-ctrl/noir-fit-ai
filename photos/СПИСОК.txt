@@ -1,0 +1,33 @@
+NOIR FIT AI — официальные фото товаров
+
+Положите фото товара в эту папку с именем из списка ниже и перезапустите сервер (npm start).
+Лучше всего — предметная съёмка на белом фоне, как на сайте бренда: такое фото подходит и для AR-примерки (белый фон убирается автоматически).
+Дополнительные фото: <имя>-2.jpg, <имя>-3.jpg. PNG без фона только для AR: <имя>-ar.png
+Для демо-файла (dist-demo/index.html) после добавления фото выполните: npm run build-demo
+
+[нет]   nike-air-force-1-07.jpg   — Кроссовки Nike Air Force 1 '07
+[нет]   nike-air-max-1-97-sean-wotherspoon.jpg   — Кроссовки Nike Air Max 1/97 Sean Wotherspoon
+[нет]   adidas-superstar.jpg   — Кеды adidas Superstar
+[нет]   converse-chuck-taylor-all-star-hi.jpg   — Кеды Converse Chuck Taylor All Star Hi
+[нет]   vans-old-skool.jpg   — Кеды Vans Old Skool
+[нет]   new-balance-574.jpg   — Кроссовки New Balance 574
+[нет]   nike-sportswear-club-t-shirt.jpg   — Футболка Nike Sportswear Club
+[нет]   uniqlo-u-crew-neck-t-shirt.jpg   — Футболка UNIQLO U Crew Neck
+[нет]   carhartt-wip-pocket-t-shirt.jpg   — Футболка Carhartt WIP Pocket
+[нет]   levis-original-housemark-tee.jpg   — Футболка Levi's Original Housemark
+[нет]   h-and-m-regular-fit-t-shirt.jpg   — Футболка H&M Regular Fit
+[нет]   nike-sportswear-club-fleece-full-zip-hoodie.jpg   — Худи на молнии Nike Sportswear Club Fleece
+[нет]   nike-sportswear-club-fleece-crew.jpg   — Свитшот Nike Sportswear Club Fleece
+[нет]   champion-reverse-weave-hoodie.jpg   — Худи Champion Reverse Weave
+[нет]   adidas-adicolor-essentials-trefoil-hoodie.jpg   — Худи adidas Adicolor Essentials Trefoil
+[нет]   uniqlo-sweat-pullover-hoodie.jpg   — Худи UNIQLO Sweat Pullover
+[нет]   levis-501-original-fit-jeans.jpg   — Джинсы Levi's 501 Original Fit
+[нет]   levis-511-slim-jeans.jpg   — Джинсы Levi's 511 Slim
+[нет]   levis-510-skinny-jeans.jpg   — Джинсы Levi's 510 Skinny
+[нет]   wrangler-texas-regular-jeans.jpg   — Джинсы Wrangler Texas Regular
+[нет]   the-north-face-1996-retro-nuptse-jacket.jpg   — Пуховик The North Face 1996 Retro Nuptse
+[нет]   columbia-puffect-jacket.jpg   — Куртка Columbia Puffect
+[нет]   levis-trucker-jacket.jpg   — Джинсовая куртка Levi's Trucker
+[нет]   wrangler-icons-denim-jacket.jpg   — Джинсовая куртка Wrangler Icons
+[есть]  prada-re-nylon-belted-jacket.jpg   — Куртка Prada Re-Nylon с ремнём
+[нет]   zara-faux-leather-biker-jacket.jpg   — Куртка-косуха Zara из эко-кожи
