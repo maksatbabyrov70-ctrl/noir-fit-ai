@@ -4,7 +4,7 @@ import { Link, navigate, useLocation } from '../lib/router.jsx';
 import { get, post, del } from '../lib/api.js';
 import { Spinner, Empty, Field, QtyStepper, Breadcrumbs } from '../components/Ui.jsx';
 import { IconTrash, IconArrow, IconCheck, IconShield } from '../components/Icons.jsx';
-import { parseJson, date } from '../lib/format.js';
+import { parseJson, date, CITIES, cityList, defaultCity } from '../lib/format.js';
 
 export function Summary({ cart, children }) {
   const { t, fmt } = useApp();
@@ -115,11 +115,11 @@ export function CartPage() {
   );
 }
 
-const CITIES = ['Бишкек', 'Ош', 'Жалал-Абад', 'Каракол', 'Токмок', 'Нарын', 'Талас', 'Баткен', 'Кара-Балта', 'Чолпон-Ата'];
-
 export function CheckoutPage() {
   const { t, tr, cart, user, meta, refreshCart, errText, lang, fmt } = useApp();
-  const [f, setF] = useState({ name: '', phone: '', email: '', city: 'Бишкек', address: '', comment: '', paymentMethod: 'cash', saveAddress: true });
+  const [f, setF] = useState(() => ({ name: '', phone: '', email: '', city: defaultCity(lang), address: '', comment: '', paymentMethod: 'cash', saveAddress: true }));
+  // город по умолчанию следует за языком интерфейса, пока покупатель его не изменил
+  useEffect(() => { setF((x) => { const row = CITIES.find((c) => c.includes(x.city)); return row ? { ...x, city: row[{ ru: 0, ky: 1, en: 2 }[lang]] } : x; }); }, [lang]);
   const [addresses, setAddresses] = useState([]);
   const [errors, setErrors] = useState({});
   const [formErr, setFormErr] = useState(null);
@@ -184,7 +184,7 @@ export function CheckoutPage() {
             <div className="form-grid">
               <Field label={t('checkout.city')} error={errors.city}>
                 <input list="kg-cities" value={f.city} onChange={set('city')} autoComplete="address-level2" required />
-                <datalist id="kg-cities">{CITIES.map((c) => <option key={c} value={c} />)}</datalist>
+                <datalist id="kg-cities">{cityList(lang).map((c) => <option key={c} value={c} />)}</datalist>
               </Field>
               <Field label={t('checkout.address')} error={errors.address}><input value={f.address} onChange={set('address')} placeholder={t('checkout.addressPh')} autoComplete="street-address" required /></Field>
               <Field label={t('checkout.comment')} hint={t('common.optional')} className="span-2"><textarea rows="2" value={f.comment} onChange={set('comment')} /></Field>

@@ -89,11 +89,26 @@ function saveColors(productId, type, colors) {
   });
 }
 
+/** Проверка соответствия фото товару: что подтвердил администратор → уровень соответствия */
+const CHECK_KEYS = ['brand', 'model', 'color', 'type', 'noForeignLogo'];
+function photoChecks(body) {
+  let c = body.checks;
+  if (!c && body.confirmMatch) c = { brand: true, model: true, color: true, type: true, noForeignLogo: true };
+  if (!c || typeof c !== 'object') fail(422, 'VALIDATION_ERROR', { confirmMatch: 'CONFIRM_PHOTO_MATCH' });
+  const checks = Object.fromEntries(CHECK_KEYS.map((k) => [k, !!c[k]]));
+  // Фото с чужим логотипом, другим цветом или другим типом вещи не допускается
+  if (!checks.noForeignLogo) fail(422, 'VALIDATION_ERROR', { checks: 'PHOTO_FOREIGN_LOGO' });
+  if (!checks.color || !checks.type) fail(422, 'VALIDATION_ERROR', { checks: 'PHOTO_COLOR_TYPE_MISMATCH' });
+  const match = checks.brand && checks.model ? 'exact' : checks.brand ? 'brand' : 'similar';
+  return { checks, match };
+}
+
 function adminProduct(id) {
   const p = S.getProduct(id, { includeInactive: true, includeUnverified: true });
   if (!p) fail(404, 'PRODUCT_NOT_FOUND');
   const row = db.prepare('SELECT brand_id, category_id FROM products WHERE id=?').get(p.id);
-  const images = db.prepare('SELECT id, color_id colorId, url, kind, sort, verified FROM product_images WHERE product_id=? ORDER BY color_id, sort, id').all(p.id);
+  const images = db.prepare('SELECT id, color_id colorId, url, kind, sort, verified, match, checks, checked_at checkedAt, credit FROM product_images WHERE product_id=? ORDER BY color_id, sort, id').all(p.id)
+    .map((im) => ({ ...im, checks: im.checks ? S.P(im.checks) : null, credit: im.credit ? S.P(im.credit) : null }));
   return { ...p, brandId: row.brand_id, categoryId: row.category_id, allImages: images };
 }
 
@@ -164,7 +179,7 @@ module.exports = (r) => {
     if (!p) fail(404, 'PRODUCT_NOT_FOUND');
     const colorId = int(ctx.body.colorId, 0);
     if (!db.prepare('SELECT 1 FROM product_colors WHERE id=? AND product_id=?').get(colorId, p.id)) fail(422, 'VALIDATION_ERROR', { colorId: 'REQUIRED' });
-    if (!ctx.body.confirmMatch) fail(422, 'VALIDATION_ERROR', { confirmMatch: 'CONFIRM_PHOTO_MATCH' });
+    const { checks, match } = photoChecks(ctx.body);
     // Имя файла с названием чужого бренда — явный признак ошибки
     const fname = String(ctx.body.fileName || '').toLowerCase();
     if (fname && !ctx.body.force) {
@@ -174,7 +189,8 @@ module.exports = (r) => {
     }
     const url = saveDataUrlImage(ctx.body.dataUrl, `products/${p.id}`);
     const sort = db.prepare('SELECT COALESCE(MIN(sort),0)-1 s FROM product_images WHERE color_id=?').get(colorId).s;
-    db.prepare("INSERT INTO product_images (product_id, color_id, url, kind, sort, verified) VALUES (?,?,?,?,?, 1)").run(p.id, colorId, url, ctx.body.forAr ? 'cutout' : 'upload', sort);
+    db.prepare("INSERT INTO product_images (product_id, color_id, url, kind, sort, verified, match, checks, checked_at) VALUES (?,?,?,?,?, 1, ?, ?, datetime('now'))")
+      .run(p.id, colorId, url, ctx.body.forAr ? 'cutout' : 'upload', sort, match, J(checks));
     return adminProduct(p.id);
   });
   r.put('/api/admin/images/:id', requireAdmin, (ctx) => {
@@ -188,7 +204,13 @@ module.exports = (r) => {
       const min = db.prepare('SELECT COALESCE(MIN(sort),0) s FROM product_images WHERE color_id IS ?').get(im.color_id).s;
       db.prepare('UPDATE product_images SET sort=? WHERE id=?').run(min - 1, im.id);
     }
-    if (ctx.body.verified !== undefined) db.prepare('UPDATE product_images SET verified=? WHERE id=?').run(ctx.body.verified ? 1 : 0, im.id);
+    if (ctx.body.checks !== undefined) {
+      // повторная проверка: при несоответствии фото сразу скрывается с витрины
+      const c = Object.fromEntries(CHECK_KEYS.map((k) => [k, !!(ctx.body.checks || {})[k]]));
+      const ok = c.color && c.type && c.noForeignLogo;
+      const match = !ok ? 'rejected' : c.brand && c.model ? 'exact' : c.brand ? 'brand' : 'similar';
+      db.prepare("UPDATE product_images SET checks=?, match=?, checked_at=datetime('now'), verified=? WHERE id=?").run(J(c), match, ok ? 1 : 0, im.id);
+    } else if (ctx.body.verified !== undefined) db.prepare('UPDATE product_images SET verified=? WHERE id=?').run(ctx.body.verified ? 1 : 0, im.id);
     return adminProduct(im.product_id);
   });
   r.delete('/api/admin/images/:id', requireAdmin, (ctx) => {
@@ -211,8 +233,46 @@ module.exports = (r) => {
       if (!own.filter((i) => i.verified).length) noImages.push(entry);
       else if (!own.some((i) => i.kind !== 'generated')) generatedOnly.push(entry);
     }));
-    const unverified = db.prepare('SELECT i.id, i.url, i.product_id productId, p.name FROM product_images i JOIN products p ON p.id=i.product_id WHERE i.verified=0').all().map((x) => ({ ...x, name: S.P(x.name) }));
-    return { noImages, generatedOnly, unverified, total: all.reduce((s, p) => s + p.colors.length, 0) };
+    const unverified = db.prepare('SELECT i.id, i.url, i.product_id productId, i.match, p.name FROM product_images i JOIN products p ON p.id=i.product_id WHERE i.verified=0').all().map((x) => ({ ...x, name: S.P(x.name) }));
+    // уровень соответствия главного фото каждого цвета: точная модель / бренд / иллюстрация
+    const byMatch = { exact: 0, brand: 0, similar: 0, generated: 0 };
+    const needOfficial = [];
+    all.forEach((p) => p.colors.forEach((c) => {
+      const main = db.prepare('SELECT match, kind FROM product_images WHERE color_id=? AND verified=1 ORDER BY sort, id LIMIT 1').get(c.id);
+      if (!main) return;
+      const m = main.match || (main.kind === 'generated' ? 'generated' : 'similar');
+      byMatch[m] = (byMatch[m] || 0) + 1;
+      if (m !== 'exact') needOfficial.push({ productId: p.id, slug: p.slug, name: p.name, brand: p.brand.name, color: c.name, hex: c.hex, match: m, image: c.images[0] ? c.images[0].url : null });
+    }));
+    return { noImages, generatedOnly, unverified, byMatch, needOfficial, total: all.reduce((s, p) => s + p.colors.length, 0) };
+  });
+
+  /* Склад и цены: быстрое редактирование цены, старой цены, активности и остатков по каждому размеру */
+  const inventoryRow = (p) => ({
+    id: p.id, slug: p.slug, name: p.name, brand: p.brand, category: p.category, price: p.price, oldPrice: p.oldPrice, active: p.active,
+    image: p.image, stock: p.stock,
+    colors: p.colors.map((c) => ({ id: c.id, name: c.name, hex: c.hex, variants: c.variants.map((v) => ({ id: v.id, size: v.size, stock: v.stock, sku: v.sku })) })),
+  });
+  r.get('/api/admin/inventory', requireAdmin, () => S.loadCatalog({ includeInactive: true, includeUnverified: true }).sort((a, b) => a.brand.name.localeCompare(b.brand.name) || a.id - b.id).map(inventoryRow));
+  r.patch('/api/admin/inventory/:id', requireAdmin, (ctx) => {
+    const cur = db.prepare('SELECT * FROM products WHERE id=?').get(int(ctx.params.id));
+    if (!cur) fail(404, 'PRODUCT_NOT_FOUND');
+    const b = ctx.body, errors = {};
+    const price = b.price === undefined ? cur.price : int(b.price, -1);
+    if (price <= 0) errors.price = 'INVALID';
+    const oldPrice = b.oldPrice === undefined ? cur.old_price : (b.oldPrice ? int(b.oldPrice, 0) : null);
+    if (oldPrice != null && oldPrice <= price) errors.oldPrice = 'OLD_PRICE_LOWER';
+    const stocks = b.stocks && typeof b.stocks === 'object' ? b.stocks : {};
+    Object.entries(stocks).forEach(([vid, n]) => {
+      if (!db.prepare('SELECT 1 FROM product_variants WHERE id=? AND product_id=?').get(int(vid), cur.id)) errors[`stock.${vid}`] = 'NOT_FOUND';
+      else if (!Number.isFinite(Number(n)) || Number(n) < 0 || Number(n) > 100000) errors[`stock.${vid}`] = 'INVALID';
+    });
+    if (Object.keys(errors).length) fail(422, 'VALIDATION_ERROR', errors);
+    tx(() => {
+      db.prepare('UPDATE products SET price=?, old_price=?, active=? WHERE id=?').run(price, oldPrice, b.active === undefined ? cur.active : (b.active ? 1 : 0), cur.id);
+      Object.entries(stocks).forEach(([vid, n]) => db.prepare('UPDATE product_variants SET stock=? WHERE id=?').run(Math.round(Number(n)), int(vid)));
+    });
+    return inventoryRow(S.getProduct(cur.id, { includeInactive: true, includeUnverified: true }));
   });
 
   /* Бренды */

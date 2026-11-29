@@ -9,7 +9,7 @@ import TryOnWidget from '../components/TryOnWidget.jsx';
 import { startTryOnHere, isPhoneScreen } from '../lib/tryon-start.js';
 import { dragProduct } from '../components/LiveAI.jsx';
 import { media } from '../lib/format.js';
-import { IconHeart, IconHeartFill, IconSpark, IconBag, IconQr, IconTruck, IconShield } from '../components/Icons.jsx';
+import { IconHeart, IconHeartFill, IconSpark, IconBag, IconQr, IconTruck, IconShield, IconCheck } from '../components/Icons.jsx';
 
 export function useProduct(slug) {
   const [state, setState] = useState({ loading: true });
@@ -53,6 +53,24 @@ export function ColorSizePicker({ product, color, setColor, variant, setVariant,
   );
 }
 
+const CHECK_KEYS = ['brand', 'model', 'color', 'type', 'noForeignLogo'];
+
+/** Результат ручной проверки фото: что именно совпадает с товаром (бренд, модель, цвет, тип вещи, нет чужих логотипов) */
+export function PhotoMatch({ image }) {
+  const { t } = useApp();
+  if (!image || !image.checks || !image.match || image.match === 'generated') return null;
+  return (
+    <div className={`photo-match m-${image.match}`}>
+      <div className="photo-match-head"><span className={`match-dot m-${image.match}`} /><strong>{t(`match.${image.match}`)}</strong><span className="muted">{t('photo.checkedByHand')}</span></div>
+      <ul>
+        {CHECK_KEYS.map((k) => (
+          <li key={k} className={image.checks[k] ? 'yes' : 'no'}>{image.checks[k] ? <IconCheck size={13} /> : <span className="dash" aria-hidden="true">–</span>}{t(`photo.short.${k}`)}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /** Подпись к фото: источник, автор и насколько фото соответствует модели */
 export function PhotoCredit({ image }) {
   const { t } = useApp();
@@ -84,6 +102,8 @@ export default function Product({ params }) {
 
   useEffect(() => {
     if (!p) return;
+    // старый адрес товара → канонический (товар был переименован)
+    if (p.slug !== params.slug && String(p.id) !== params.slug) navigate(`/product/${p.slug}${query.color ? `?color=${query.color}` : ''}`, { replace: true, keepScroll: true });
     const c = p.colors.find((x) => x.code === query.color) || p.colors[0];
     setColorState(c); setVariant(null); setImg(0); setQty(1);
     if (query.tryon === '1') setTow(true);
@@ -114,9 +134,9 @@ export default function Product({ params }) {
       <div className="product-grid">
         <div className="gallery">
           <div className="gallery-main">
-            <img src={images[img]?.url || p.image} alt={`${tr(p.name)} — ${tr(color.name)}`} draggable onDragStart={dragProduct(p, color.id)} />
+            <img src={images[img]?.url || p.image} alt={`${tr(p.name)} — ${tr(color.name)}`} draggable onDragStart={dragProduct(p, color.id)} style={images[img]?.credit?.focus ? { objectPosition: images[img].credit.focus } : undefined} />
             {p.isNew && <span className="tag">{t('product.new')}</span>}
-            <button className="tryon-badge" onClick={() => setTow(true)}><IconSpark size={12} /> Try-On</button>
+            <button className="tryon-badge" onClick={() => setTow(true)}><IconSpark size={12} /> {t('product.tryOnBadge')}</button>
           </div>
           <div className="gallery-thumbs">
             {images.map((im, i) => (
@@ -124,6 +144,7 @@ export default function Product({ params }) {
             ))}
           </div>
           <PhotoCredit image={images[img]} />
+          <PhotoMatch image={images[img]} />
         </div>
         <div className="pinfo">
           <Link to={`/brands/${p.brand.slug}`} className="pinfo-brand">{p.brand.name}</Link>
@@ -149,7 +170,7 @@ export default function Product({ params }) {
               <dt>{t('product.category')}</dt><dd>{tr(p.category.name)}</dd>
               <dt>{t('catalog.gender')}</dt><dd>{t(`gender.${p.gender}`)}</dd>
               <dt>{t('product.sizes')}</dt><dd>{p.sizes.join(', ')}</dd>
-              {variant && <><dt>SKU</dt><dd>{variant.sku}</dd></>}
+              {variant && <><dt>{t('product.sku')}</dt><dd>{variant.sku}</dd></>}
             </dl>
             <button className="link-muted small" onClick={showStaticQr}><IconQr size={14} /> {t('product.staticQr')}</button>
           </div>

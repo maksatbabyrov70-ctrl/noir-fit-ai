@@ -7,7 +7,7 @@ import { IconHeart, IconHeartFill, IconSpark, IconBag, IconClose } from './Icons
 import { QrModal } from './QrModal.jsx';
 
 export function ProductCard({ p }) {
-  const { t, tr, favIds, toggleFav, addToCart } = useApp();
+  const { t, tr, favIds, toggleFav, addToCart, meta } = useApp();
   const [ci, setCi] = useState(0);
   const [quick, setQuick] = useState(false);
   const [qr, setQr] = useState(false);
@@ -20,13 +20,15 @@ export function ProductCard({ p }) {
     <article className="pcard">
       <div className="pcard-media">
         <Link to={`/product/${p.slug}?color=${color?.code || ''}`} className="pcard-img" aria-label={tr(p.name)}>
-          <img src={img} alt={`${tr(p.name)} — ${tr(color?.name)}`} loading="lazy" draggable onDragStart={dragProduct(p, color?.id)} />
-          {img2 && <img src={img2} alt="" className="alt" loading="lazy" draggable onDragStart={dragProduct(p, color?.id)} />}
+          <img src={img} alt={`${tr(p.name)} — ${tr(color?.name)}`} loading="lazy" draggable onDragStart={dragProduct(p, color?.id)} style={color?.focus ? { objectPosition: color.focus } : undefined} />
+          {img2 && <img src={img2} alt="" className="alt" loading="lazy" draggable onDragStart={dragProduct(p, color?.id)} style={color?.focus2 ? { objectPosition: color.focus2 } : undefined} />}
         </Link>
         <div className="pcard-tags">
           {p.isNew && <span className="tag">{t('product.new')}</span>}
           {discount > 0 && <span className="tag tag-light">−{discount}%</span>}
+          {p.popularity >= (meta?.hitsFrom || 85) && <span className="tag tag-hit">{t('catalog.hit')}</span>}
         </div>
+        {color?.match === 'similar' && <span className="pcard-photo-note" title={t('match.similar.text')}>{t('photo.illustrative')}</span>}
         <button className={`pcard-fav ${fav ? 'on' : ''}`} onClick={() => toggleFav(p.id)} aria-label={t('nav.favorites')} aria-pressed={fav}>
           {fav ? <IconHeartFill size={18} /> : <IconHeart size={18} />}
         </button>

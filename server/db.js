@@ -87,8 +87,15 @@ CREATE INDEX IF NOT EXISTS idx_images_product ON product_images(product_id, colo
 CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(user_id);
 `);
 
-// миграция: подпись (источник/автор) для фотографий
-if (!db.prepare('PRAGMA table_info(product_images)').all().some((c) => c.name === 'credit')) db.exec('ALTER TABLE product_images ADD COLUMN credit TEXT');
+// миграции: подпись (источник/автор) и проверка соответствия фото товару
+{
+  const cols = db.prepare('PRAGMA table_info(product_images)').all().map((c) => c.name);
+  if (!cols.includes('credit')) db.exec('ALTER TABLE product_images ADD COLUMN credit TEXT');
+  // match: exact | brand | similar | generated; checks: {brand, model, color, type, noForeignLogo}
+  if (!cols.includes('match')) db.exec('ALTER TABLE product_images ADD COLUMN match TEXT');
+  if (!cols.includes('checks')) db.exec('ALTER TABLE product_images ADD COLUMN checks TEXT');
+  if (!cols.includes('checked_at')) db.exec('ALTER TABLE product_images ADD COLUMN checked_at TEXT');
+}
 
 const J = (o) => JSON.stringify(o);
 const slugify = (s) => String(s).toLowerCase().replace(/'/g, '').replace(/&/g, '-and-').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -123,7 +130,7 @@ function addColorWithVariants(productId, code, hex, name, sizes, sort, type, sto
       .run(productId, colorId, s, stockFn(i), `NF-${productId}-${code}-${s}`.toUpperCase().replace(/\s+/g, ''));
   });
   if (!noGenerated) imageUrlsFor(type, hex).forEach((u, i) => {
-    db.prepare("INSERT INTO product_images (product_id, color_id, url, kind, sort) VALUES (?,?,?, 'generated', ?)").run(productId, colorId, u, i);
+    db.prepare("INSERT INTO product_images (product_id, color_id, url, kind, sort, match) VALUES (?,?,?, 'generated', ?, 'generated')").run(productId, colorId, u, i);
   });
   return colorId;
 }
@@ -152,10 +159,12 @@ function seedCatalog() {
       const colorId = addColorWithVariants(pid, code, hex, { ru: cru, ky: cky, en: cen }, seed.SIZES[p.sizes], ci, p.type,
         (i) => ((k++ * 7 + i * 3) % 11 === 0 ? 0 : 3 + ((k + i) % 9)), { noGenerated: !!photo });
       if (photo) {
-        // реальное фото с Pexels — первым; демо-изображение остаётся запасным
+        // проверенные фото с Pexels (главное + дополнительные того же цвета); демо-изображение — запасное, если фото не загрузится
         const fallback = imageUrlsFor(p.type, hex)[0];
-        db.prepare("INSERT INTO product_images (product_id, color_id, url, kind, sort, credit) VALUES (?,?,?, 'photo', -1, ?)")
-          .run(pid, colorId, seed.pexelsImage(photo.id, fallback), J({ source: 'Pexels', author: photo.author || '', page: seed.pexelsPage(photo.id), match: photo.match }));
+        [{ id: photo.id, author: photo.author, focus: photo.focus }, ...(photo.more || [])].forEach((ph, i) => {
+          db.prepare("INSERT INTO product_images (product_id, color_id, url, kind, sort, credit, match, checks, checked_at) VALUES (?,?,?, 'photo', ?, ?, ?, ?, datetime('now'))")
+            .run(pid, colorId, seed.pexelsImage(ph.id, fallback), i - 10, J({ source: 'Pexels', author: ph.author || '', page: seed.pexelsPage(ph.id), match: photo.match, ...(ph.focus ? { focus: ph.focus } : {}) }), photo.match, J(seed.CHECKS[photo.match]));
+        });
       }
     });
   });

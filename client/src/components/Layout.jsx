@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { useApp } from '../lib/store.jsx';
 import { Link, navigate, useLocation, useDebounced } from '../lib/router.jsx';
 import { get } from '../lib/api.js';
-import { IconSearch, IconBag, IconUser, IconHeart, IconMenu, IconClose, IconSpark, IconArrow, IconTrash } from './Icons.jsx';
+import { IconSearch, IconBag, IconUser, IconHeart, IconMenu, IconClose, IconSpark, IconArrow, IconTrash, IconGlobe, IconCheck } from './Icons.jsx';
 import { Price, QtyStepper } from './Ui.jsx';
 
 export function LangSwitch({ compact }) {
@@ -11,8 +11,43 @@ export function LangSwitch({ compact }) {
   return (
     <div className={`lang-switch ${compact ? 'compact' : ''}`} role="group" aria-label={t('nav.language')}>
       {[['ru', 'RU'], ['ky', 'KG'], ['en', 'EN']].map(([l, label]) => (
-        <button key={l} type="button" className={lang === l ? 'active' : ''} onClick={() => setLang(l)} aria-pressed={lang === l} title={t(`lang.${l}`)}>{label}</button>
+        <button key={l} type="button" className={lang === l ? 'active' : ''} onClick={() => setLang(l)} aria-pressed={lang === l} title={t(`lang.${l}`)}>{compact ? label : t(`lang.${l}`)}</button>
       ))}
+    </div>
+  );
+}
+
+const LANG_LABEL = { ru: 'RU', ky: 'KG', en: 'EN' };
+
+/** Переключатель языка в шапке: кнопка с текущим языком и меню с полными названиями */
+export function LangMenu() {
+  const { lang, setLang, t } = useApp();
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const away = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    const esc = (e) => e.key === 'Escape' && setOpen(false);
+    document.addEventListener('pointerdown', away);
+    document.addEventListener('keydown', esc);
+    return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', esc); };
+  }, [open]);
+  return (
+    <div className="lang-menu" ref={ref}>
+      <button type="button" className="lang-btn" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)} aria-label={`${t('nav.language')}: ${t(`lang.${lang}`)}`}>
+        <IconGlobe size={17} /><span>{LANG_LABEL[lang]}</span><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" strokeWidth="1.4" /></svg>
+      </button>
+      {open && (
+        <div className="lang-pop" role="menu">
+          <span className="lang-pop-title">{t('nav.language')}</span>
+          {['ru', 'ky', 'en'].map((l) => (
+            <button key={l} type="button" role="menuitemradio" aria-checked={lang === l} className={lang === l ? 'active' : ''} data-lang={l}
+              onClick={() => { setLang(l); setOpen(false); }}>
+              <span className="lang-code">{LANG_LABEL[l]}</span><span className="lang-name">{t(`lang.${l}`)}</span>{lang === l && <IconCheck size={15} />}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -48,7 +83,7 @@ export function Header() {
             <Link to="/tryon" className="nav-ai"><IconSpark size={14} /> {t('nav.tryon')}</Link>
           </nav>
           <div className="header-actions">
-            <LangSwitch compact />
+            <LangMenu />
             <button className="icon-btn" onClick={() => setSearch(true)} aria-label={t('nav.search')}><IconSearch /></button>
             <Link to={user ? '/account/favorites' : '/login'} className="icon-btn only-desktop" aria-label={t('nav.favorites')}>
               <IconHeart />{favIds.size > 0 && <span className="badge">{favIds.size}</span>}

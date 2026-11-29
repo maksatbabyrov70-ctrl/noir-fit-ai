@@ -1,6 +1,7 @@
 'use strict';
 const { db, tx } = require('./db');
 const { fail, randomToken } = require('./http');
+const { SLUG_ALIASES } = require('./seed-data');
 
 const P = (s) => { try { return JSON.parse(s || '{}'); } catch { return {}; } };
 const FREE_DELIVERY_FROM = Number(process.env.FREE_DELIVERY_FROM || 5000);
@@ -24,7 +25,7 @@ function loadCatalog({ includeInactive = false, includeUnverified = false } = {}
 function shapeProduct(p, colors, variants, images) {
   const general = images.filter((i) => !i.color_id);
   const cols = colors.map((c) => {
-    const imgs = images.filter((i) => i.color_id === c.id).map((i) => ({ id: i.id, url: i.url, kind: i.kind, credit: i.credit ? P(i.credit) : null }));
+    const imgs = images.filter((i) => i.color_id === c.id).map((i) => ({ id: i.id, url: i.url, kind: i.kind, credit: i.credit ? P(i.credit) : null, match: i.match || (i.kind === 'generated' ? 'generated' : null), checks: i.checks ? P(i.checks) : null }));
     const vars = variants.filter((v) => v.color_id === c.id).map((v) => ({ id: v.id, size: v.size, stock: v.stock, sku: v.sku }));
     return { id: c.id, code: c.code, hex: '#' + c.hex, name: P(c.name), images: imgs.length ? imgs : general.map((i) => ({ id: i.id, url: i.url, kind: i.kind })), variants: vars };
   });
@@ -45,56 +46,17 @@ function shapeProduct(p, colors, variants, images) {
 
 function listCard(p) {
   const { description, ...rest } = p;
-  return { ...rest, colors: p.colors.map((c) => ({ id: c.id, code: c.code, hex: c.hex, name: c.name, image: c.images[0] ? c.images[0].url : null, image2: c.images[1] ? c.images[1].url : null, variants: c.variants.map((v) => ({ id: v.id, size: v.size, stock: v.stock })) })) };
+  return { ...rest, colors: p.colors.map((c) => ({ id: c.id, code: c.code, hex: c.hex, name: c.name, image: c.images[0] ? c.images[0].url : null, image2: c.images[1] ? c.images[1].url : null, match: c.images[0] ? c.images[0].match : null, focus: c.images[0] && c.images[0].credit ? c.images[0].credit.focus || null : null, focus2: c.images[1] && c.images[1].credit ? c.images[1].credit.focus || null : null, variants: c.variants.map((v) => ({ id: v.id, size: v.size, stock: v.stock })) })) };
 }
 
-function searchProducts(all, q) {
-  const f = {
-    q: String(q.q || '').trim().toLowerCase(),
-    brands: csv(q.brand), cats: csv(q.category), colors: csv(q.color), sizes: csv(q.size),
-    gender: q.gender, min: num(q.min), max: num(q.max), isNew: q.new === '1', sale: q.sale === '1',
-  };
-  let items = all.filter((p) => {
-    if (f.q) {
-      const hay = [p.name.ru, p.name.ky, p.name.en, p.brand.name, p.brand.slug, p.category.slug,
-        p.category.name.ru, p.category.name.ky, p.category.name.en].join(' ').toLowerCase();
-      if (!f.q.split(/\s+/).every((w) => hay.includes(w))) return false;
-    }
-    if (f.brands.length && !f.brands.includes(p.brand.slug)) return false;
-    if (f.cats.length && !f.cats.includes(p.category.slug)) return false;
-    if (f.gender && f.gender !== 'all') {
-      if (f.gender === 'men' && !['men', 'unisex'].includes(p.gender)) return false;
-      if (f.gender === 'women' && !['women', 'unisex'].includes(p.gender)) return false;
-    }
-    if (f.colors.length && !p.colors.some((c) => f.colors.includes(c.code))) return false;
-    if (f.sizes.length && !p.availableSizes.some((s) => f.sizes.includes(s))) return false;
-    if (f.min != null && p.price < f.min) return false;
-    if (f.max != null && p.price > f.max) return false;
-    if (f.isNew && !p.isNew) return false;
-    if (f.sale && !p.oldPrice) return false;
-    return true;
-  });
-  const sorters = {
-    popular: (a, b) => b.popularity - a.popularity,
-    new: (a, b) => (b.isNew - a.isNew) || b.id - a.id,
-    price_asc: (a, b) => a.price - b.price,
-    price_desc: (a, b) => b.price - a.price,
-  };
-  items.sort(sorters[q.sort] || sorters.popular);
-  // «Женщинам»/«Мужчинам»: сначала вещи именно для них, унисекс (кеды и т. п.) — после
-  if ((f.gender === 'men' || f.gender === 'women') && !String(q.sort || '').startsWith('price')) items.sort((a, b) => (b.gender === f.gender) - (a.gender === f.gender));
-  const total = items.length;
-  const limit = Math.min(60, Math.max(1, num(q.limit) || 24));
-  const page = Math.max(1, num(q.page) || 1);
-  items = items.slice((page - 1) * limit, page * limit);
-  return { items: items.map(listCard), total, page, pages: Math.max(1, Math.ceil(total / limit)) };
-}
-const csv = (v) => (v ? String(v).split(',').map((s) => s.trim()).filter(Boolean) : []);
-const num = (v) => (v === undefined || v === '' || v === null || isNaN(Number(v)) ? null : Number(v));
+const query = require('./lib/catalog-query');
+const searchProducts = (all, q) => query.searchProducts(all, q, listCard);
 
 function getProduct(slugOrId, opts = {}) {
   const all = loadCatalog(opts);
-  return all.find((p) => p.slug === slugOrId || String(p.id) === String(slugOrId)) || null;
+  const find = (k) => all.find((p) => p.slug === k || String(p.id) === String(k));
+  // старый адрес переименованного товара (напечатанный QR, закладка) ведёт на новый
+  return find(slugOrId) || (SLUG_ALIASES[slugOrId] ? find(SLUG_ALIASES[slugOrId]) : null) || null;
 }
 
 /* ---------- Корзина ---------- */

@@ -14,7 +14,9 @@ for (const f of walk(path.join(root, 'client/src')).filter((f) => f.endsWith('.j
 }
 const dyn = {
   'account.': ['profile', 'orders', 'favorites', 'addresses', 'tryons'],
-  'admin.': ['dashboard', 'products', 'brands', 'categories', 'orders', 'promos', 'photos'],
+  'admin.': ['dashboard', 'products', 'inventory', 'brands', 'categories', 'orders', 'promos', 'photos'],
+  'match.': ['exact', 'brand', 'similar', 'rejected', 'generated', 'none', 'exact.text', 'brand.text', 'similar.text', 'rejected.text', 'generated.text', 'none.text'],
+  'photo.check.': ['brand', 'model', 'color', 'type', 'noForeignLogo'], 'photo.short.': ['brand', 'model', 'color', 'type', 'noForeignLogo'],
   'admin.stat.': ['revenue', 'orders', 'newOrders', 'products', 'brands', 'users', 'qrSessions', 'tryons'],
   'cam.': ['INSECURE', 'NO_CAMERA_API', 'DENIED', 'NOT_FOUND', 'BUSY', 'CAMERA_FAILED', 'MODEL_NETWORK', 'MODEL_FAILED', 'INSECURE.help', 'NO_CAMERA_API.help', 'DENIED.help', 'NOT_FOUND.help', 'BUSY.help', 'CAMERA_FAILED.help'],
   'hint.': ['NO_BODY', 'SHOULDERS', 'STEP_BACK', 'FULL_BODY', 'FEET', 'FACE'],

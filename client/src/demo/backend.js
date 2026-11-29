@@ -6,6 +6,7 @@
 import seed from '../../../server/seed-data.js';
 import garments from '../../../server/lib/garments.js';
 import qr from '../../../server/lib/qr.js';
+import catalogQuery from '../../../server/lib/catalog-query.js';
 
 const KEY = 'noir_demo_db_v4_c' + seed.CATALOG_VERSION + '_' + ((typeof window !== 'undefined' && window.__NOIR_PHOTOS_SIG) || '0'); // новый каталог — новая база
 const now = () => new Date().toISOString().replace('T', ' ').slice(0, 19);
@@ -29,7 +30,11 @@ export function mediaUrl(u) {
   let m = /^\/media\/garment\/([a-z]+)\/([0-9a-fA-F]{6})\.svg(?:\?view=(\w+))?/.exec(u);
   if (m) out = svgUri(garments.garmentSvg({ type: m[1], hex: m[2], view: m[3] || 'front' }));
   m = /^\/media\/brand\/([\w-]+)\.svg/.exec(u);
-  if (m) { const b = db.brands.find((x) => x.slug === m[1]); out = svgUri(garments.brandMarkSvg(b ? b.name : m[1], b ? b.accent : '#fff')); }
+  if (m) {
+    const logos = (typeof window !== 'undefined' && window.__NOIR_LOGOS) || {};
+    const b = db.brands.find((x) => x.slug === m[1]);
+    out = svgUri(logos[m[1]] || garments.brandMarkSvg(b ? b.name : m[1], b ? b.accent : '#fff'));
+  }
   m = /^\/api\/qr\/product\/([\w-]+)/.exec(u);
   if (m) out = svgUri(qr.toSvg(`${base()}#product-${m[1]}`));
   mediaCache.set(u, out);
@@ -57,11 +62,11 @@ function fresh() {
       prod.colors.push(color);
       if (ci === 0 && own.length) {
         // официальные фото из папки photos/ (встроены при сборке демо)
-        own.forEach((ph, i) => d.images.push({ id: id(), productId: pid, colorId: color.id, url: ph.url, kind: ph.ar ? 'cutout' : 'upload', sort: i - 10, verified: true, credit: { source: 'official', match: 'exact' } }));
+        own.forEach((ph, i) => d.images.push({ id: id(), productId: pid, colorId: color.id, url: ph.url, kind: ph.ar ? 'cutout' : 'upload', sort: i - 10, verified: true, match: 'exact', checks: seed.CHECKS.exact, credit: { source: 'official', match: 'exact' } }));
       } else if (!photo) {
-        ['front', 'detail'].forEach((v, s) => d.images.push({ id: id(), productId: pid, colorId: color.id, url: `/media/garment/${p.type}/${hex}.svg?view=${v}`, kind: 'generated', sort: s, verified: true }));
+        ['front', 'detail'].forEach((v, s) => d.images.push({ id: id(), productId: pid, colorId: color.id, url: `/media/garment/${p.type}/${hex}.svg?view=${v}`, kind: 'generated', sort: s, verified: true, match: 'generated' }));
       } else {
-        d.images.push({ id: id(), productId: pid, colorId: color.id, url: seed.pexelsImage(photo.id, `/media/garment/${p.type}/${hex}.svg?view=front`), kind: 'photo', sort: -1, verified: true, credit: { source: 'Pexels', author: photo.author || '', page: seed.pexelsPage(photo.id), match: photo.match } });
+        [{ id: photo.id, author: photo.author, focus: photo.focus }, ...(photo.more || [])].forEach((ph, i) => d.images.push({ id: id(), productId: pid, colorId: color.id, url: seed.pexelsImage(ph.id, `/media/garment/${p.type}/${hex}.svg?view=front`), kind: 'photo', sort: i - 10, verified: true, match: photo.match, checks: seed.CHECKS[photo.match], credit: { source: 'Pexels', author: ph.author || '', page: seed.pexelsPage(ph.id), match: photo.match, ...(ph.focus ? { focus: ph.focus } : {}) } }));
       }
     });
     d.products.push(prod);
@@ -86,7 +91,7 @@ function shape(p, { unverified = false } = {}) {
   const imgs = db.images.filter((i) => i.productId === p.id && (unverified || i.verified)).sort((a, z) => a.sort - z.sort || a.id - z.id);
   const cols = [...p.colors].sort((a, z) => a.sort - z.sort).map((col) => ({
     id: col.id, code: col.code, hex: '#' + col.hex, name: col.name,
-    images: imgs.filter((i) => i.colorId === col.id).map((i) => ({ id: i.id, url: mediaUrl(i.url), kind: i.kind, credit: i.credit || null })),
+    images: imgs.filter((i) => i.colorId === col.id).map((i) => ({ id: i.id, url: mediaUrl(i.url), kind: i.kind, credit: i.credit || null, match: i.match || (i.kind === 'generated' ? 'generated' : null), checks: i.checks || null })),
     variants: col.variants.map((v) => ({ ...v })),
   }));
   const variants = p.colors.flatMap((x) => x.variants);
@@ -105,38 +110,14 @@ function catalog({ all = false } = {}) {
 function card(p) {
   const { description, ...rest } = p;
   void description;
-  return { ...rest, colors: p.colors.map((c) => ({ id: c.id, code: c.code, hex: c.hex, name: c.name, image: c.images[0]?.url || null, image2: c.images[1]?.url || null, variants: c.variants.map((v) => ({ id: v.id, size: v.size, stock: v.stock })) })) };
+  return { ...rest, colors: p.colors.map((c) => ({ id: c.id, code: c.code, hex: c.hex, name: c.name, image: c.images[0]?.url || null, image2: c.images[1]?.url || null, match: c.images[0]?.match || null, focus: c.images[0]?.credit?.focus || null, focus2: c.images[1]?.credit?.focus || null, variants: c.variants.map((v) => ({ id: v.id, size: v.size, stock: v.stock })) })) };
 }
-const csv = (v) => (v ? String(v).split(',').map((s) => s.trim()).filter(Boolean) : []);
-const num = (v) => (v === undefined || v === '' || v === null || isNaN(Number(v)) ? null : Number(v));
-function search(all, q) {
-  const f = { q: String(q.q || '').trim().toLowerCase(), brands: csv(q.brand), cats: csv(q.category), colors: csv(q.color), sizes: csv(q.size), gender: q.gender, min: num(q.min), max: num(q.max) };
-  let items = all.filter((p) => {
-    if (f.q) {
-      const hay = [p.name.ru, p.name.ky, p.name.en, p.brand.name, p.brand.slug, p.category.slug, p.category.name.ru, p.category.name.ky, p.category.name.en].join(' ').toLowerCase();
-      if (!f.q.split(/\s+/).every((w) => hay.includes(w))) return false;
-    }
-    if (f.brands.length && !f.brands.includes(p.brand.slug)) return false;
-    if (f.cats.length && !f.cats.includes(p.category.slug)) return false;
-    if (f.gender === 'men' && !['men', 'unisex'].includes(p.gender)) return false;
-    if (f.gender === 'women' && !['women', 'unisex'].includes(p.gender)) return false;
-    if (f.colors.length && !p.colors.some((c) => f.colors.includes(c.code))) return false;
-    if (f.sizes.length && !p.availableSizes.some((s) => f.sizes.includes(s))) return false;
-    if (f.min != null && p.price < f.min) return false;
-    if (f.max != null && p.price > f.max) return false;
-    if (q.new === '1' && !p.isNew) return false;
-    if (q.sale === '1' && !p.oldPrice) return false;
-    return true;
-  });
-  const sorters = { popular: (a, b) => b.popularity - a.popularity, new: (a, b) => (b.isNew - a.isNew) || b.id - a.id, price_asc: (a, b) => a.price - b.price, price_desc: (a, b) => b.price - a.price };
-  items.sort(sorters[q.sort] || sorters.popular);
-  // «Женщинам»/«Мужчинам»: сначала вещи именно для них, унисекс (кеды и т. п.) — после
-  if ((f.gender === 'men' || f.gender === 'women') && !String(q.sort || '').startsWith('price')) items.sort((a, b) => (b.gender === f.gender) - (a.gender === f.gender));
-  const total = items.length, limit = Math.min(60, Math.max(1, num(q.limit) || 24)), page = Math.max(1, num(q.page) || 1);
-  items = items.slice((page - 1) * limit, page * limit);
-  return { items: items.map(card), total, page, pages: Math.max(1, Math.ceil(total / limit)) };
-}
-const product = (key, opts) => { const p = db.products.find((x) => x.slug === key || String(x.id) === String(key)); return p && (opts?.all || p.active) ? shape(p, { unverified: opts?.all }) : null; };
+const search = (all, q) => catalogQuery.searchProducts(all, q, card);
+const product = (key, opts) => {
+  const find = (k) => db.products.find((x) => x.slug === k || String(x.id) === String(k));
+  const p = find(key) || (seed.SLUG_ALIASES[key] ? find(seed.SLUG_ALIASES[key]) : null);
+  return p && (opts?.all || p.active) ? shape(p, { unverified: opts?.all }) : null;
+};
 const findVariant = (vid) => { for (const p of db.products) for (const c of p.colors) { const v = c.variants.find((x) => x.id === Number(vid)); if (v) return { p, c, v }; } return null; };
 
 /* ---------- корзина ---------- */
@@ -213,7 +194,7 @@ on('GET', '/api/meta', () => {
     categories: [...db.categories].sort((a, b) => a.sort - b.sort).map((c) => ({ slug: c.slug, name: c.name, count: all.filter((p) => p.category.slug === c.slug).length })),
     colors: Object.values(colorMap), sizes: [...new Set(all.flatMap((p) => p.sizes))].sort((a, b) => rank(a) - rank(b)),
     priceRange: { min: Math.min(...prices, 0), max: Math.max(...prices, 0) },
-    features: { ai: false, onlinePayment: false, paymentProvider: null, demo: true }, publicUrl: base(),
+    hitsFrom: catalogQuery.HITS_FROM, features: { ai: false, onlinePayment: false, paymentProvider: null, demo: true }, publicUrl: base(),
   };
 });
 on('GET', '/api/products', (q) => search(catalog(), q));
@@ -225,12 +206,13 @@ on('GET', '/api/products/:slug', (q, b, p) => {
 });
 on('GET', '/api/brands', () => db.brands.filter((b) => b.active).sort((a, z) => a.name.localeCompare(z.name)).map((b) => {
   const items = catalog().filter((p) => p.brand.slug === b.slug);
-  return { slug: b.slug, name: b.name, country: b.country, founded: b.founded, description: b.description, logo: b.logo_url, accent: b.accent, count: items.length, cover: items[0]?.image || null };
+  return { slug: b.slug, name: b.name, country: b.country, founded: b.founded, description: b.description, logo: b.logo_url, accent: b.accent, count: items.length, cover: items[0]?.image || null, covers: items.slice(0, 3).map((p) => p.image).filter(Boolean), categories: [...new Set(items.map((p) => p.category.slug))] };
 }));
 on('GET', '/api/brands/:slug', (q, body, p) => {
   const b = db.brands.find((x) => x.slug === p.slug && x.active);
   if (!b) fail(404, 'BRAND_NOT_FOUND');
-  return { brand: { slug: b.slug, name: b.name, country: b.country, founded: b.founded, description: b.description, logo: b.logo_url, accent: b.accent }, ...search(catalog(), { ...q, brand: b.slug, limit: 60 }) };
+  const all = catalog();
+  return { brand: { slug: b.slug, name: b.name, country: b.country, founded: b.founded, description: b.description, logo: b.logo_url, accent: b.accent, count: all.filter((p) => p.brand.slug === b.slug).length }, ...search(all, { limit: 24, ...q, brand: b.slug }) };
 });
 on('GET', '/api/qr/product/:slug', (q, b, p) => {
   const pr = product(p.slug);
@@ -458,7 +440,7 @@ on('GET', '/api/admin/products', () => { needAdmin(); return catalog({ all: true
 const adminProduct = (id) => {
   const raw = db.products.find((x) => x.id === Number(id));
   if (!raw) fail(404, 'PRODUCT_NOT_FOUND');
-  return { ...shape(raw, { unverified: true }), brandId: raw.brandId, categoryId: raw.categoryId, allImages: db.images.filter((i) => i.productId === raw.id).sort((a, z) => (a.colorId - z.colorId) || a.sort - z.sort || a.id - z.id).map((i) => ({ id: i.id, colorId: i.colorId, url: mediaUrl(i.url), kind: i.kind, sort: i.sort, verified: i.verified })) };
+  return { ...shape(raw, { unverified: true }), brandId: raw.brandId, categoryId: raw.categoryId, allImages: db.images.filter((i) => i.productId === raw.id).sort((a, z) => (a.colorId - z.colorId) || a.sort - z.sort || a.id - z.id).map((i) => ({ id: i.id, colorId: i.colorId, url: mediaUrl(i.url), kind: i.kind, sort: i.sort, verified: i.verified, match: i.match || null, checks: i.checks || null, credit: i.credit || null })) };
 };
 on('GET', '/api/admin/products/:id', (q, b, p) => { needAdmin(); return adminProduct(p.id); });
 function validateProduct(b) {
@@ -534,12 +516,22 @@ on('DELETE', '/api/admin/products/:id', (q, b, prm) => {
   db.products = db.products.filter((x) => x.id !== id); db.images = db.images.filter((i) => i.productId !== id);
   return { result: 'deleted' };
 });
+const CHECK_KEYS = ['brand', 'model', 'color', 'type', 'noForeignLogo'];
+function photoChecks(b) {
+  let c = b.checks;
+  if (!c && b.confirmMatch) c = { brand: true, model: true, color: true, type: true, noForeignLogo: true };
+  if (!c || typeof c !== 'object') fail(422, 'VALIDATION_ERROR', { confirmMatch: 'CONFIRM_PHOTO_MATCH' });
+  const checks = Object.fromEntries(CHECK_KEYS.map((k) => [k, !!c[k]]));
+  if (!checks.noForeignLogo) fail(422, 'VALIDATION_ERROR', { checks: 'PHOTO_FOREIGN_LOGO' });
+  if (!checks.color || !checks.type) fail(422, 'VALIDATION_ERROR', { checks: 'PHOTO_COLOR_TYPE_MISMATCH' });
+  return { checks, match: checks.brand && checks.model ? 'exact' : checks.brand ? 'brand' : 'similar' };
+}
 on('POST', '/api/admin/products/:id/images', (q, b, prm) => {
   needAdmin(); const p = db.products.find((x) => x.id === int(prm.id));
   if (!p) fail(404, 'PRODUCT_NOT_FOUND');
   const colorId = int(b.colorId);
   if (!p.colors.some((c) => c.id === colorId)) fail(422, 'VALIDATION_ERROR', { colorId: 'REQUIRED' });
-  if (!b.confirmMatch) fail(422, 'VALIDATION_ERROR', { confirmMatch: 'CONFIRM_PHOTO_MATCH' });
+  const { checks, match } = photoChecks(b);
   const brand = db.brands.find((x) => x.id === p.brandId);
   const fname = String(b.fileName || '').toLowerCase().replace(/[^a-z0-9]/g, '');
   if (fname && !b.force) {
@@ -548,7 +540,7 @@ on('POST', '/api/admin/products/:id/images', (q, b, prm) => {
   }
   if (!/^data:image\/(png|jpeg|jpg|webp);base64,/.test(String(b.dataUrl || ''))) fail(400, 'INVALID_IMAGE');
   const min = Math.min(0, ...db.images.filter((i) => i.colorId === colorId).map((i) => i.sort));
-  db.images.push({ id: nextId(), productId: p.id, colorId, url: b.dataUrl, kind: b.forAr ? 'cutout' : 'upload', sort: min - 1, verified: true });
+  db.images.push({ id: nextId(), productId: p.id, colorId, url: b.dataUrl, kind: b.forAr ? 'cutout' : 'upload', sort: min - 1, verified: true, match, checks });
   return adminProduct(p.id);
 });
 on('PUT', '/api/admin/images/:id', (q, b, prm) => {
@@ -556,6 +548,11 @@ on('PUT', '/api/admin/images/:id', (q, b, prm) => {
   if (!im) fail(404, 'NOT_FOUND');
   if (b.colorId !== undefined) im.colorId = int(b.colorId);
   if (b.makeMain) im.sort = Math.min(...db.images.filter((i) => i.colorId === im.colorId).map((i) => i.sort)) - 1;
+  if (b.checks !== undefined) {
+    const c = Object.fromEntries(CHECK_KEYS.map((k) => [k, !!(b.checks || {})[k]]));
+    const ok = c.color && c.type && c.noForeignLogo;
+    Object.assign(im, { checks: c, match: !ok ? 'rejected' : c.brand && c.model ? 'exact' : c.brand ? 'brand' : 'similar', verified: ok });
+  } else if (b.verified !== undefined) im.verified = !!b.verified;
   return adminProduct(im.productId);
 });
 on('DELETE', '/api/admin/images/:id', (q, b, prm) => {
@@ -572,7 +569,36 @@ on('GET', '/api/admin/photo-audit', () => {
     const e = { productId: p.id, slug: p.slug, name: p.name, brand: p.brand.name, color: c.name, hex: c.hex };
     if (!own.length) noImages.push(e); else if (!own.some((i) => i.kind !== 'generated')) generatedOnly.push(e);
   }));
-  return { noImages, generatedOnly, unverified: [], total: catalog({ all: true }).reduce((s, p) => s + p.colors.length, 0) };
+  const byMatch = { exact: 0, brand: 0, similar: 0, generated: 0 }; const needOfficial = [];
+  catalog().forEach((p) => p.colors.forEach((c) => {
+    const main = c.images[0]; if (!main) return;
+    const m = main.match || 'similar'; byMatch[m] = (byMatch[m] || 0) + 1;
+    if (m !== 'exact') needOfficial.push({ productId: p.id, slug: p.slug, name: p.name, brand: p.brand.name, color: c.name, hex: c.hex, match: m, image: main.url });
+  }));
+  const unverified = db.images.filter((i) => !i.verified).map((i) => ({ id: i.id, url: mediaUrl(i.url), productId: i.productId, match: i.match }));
+  return { noImages, generatedOnly, unverified, byMatch, needOfficial, total: catalog({ all: true }).reduce((s, p) => s + p.colors.length, 0) };
+});
+const inventoryRow = (p) => ({ id: p.id, slug: p.slug, name: p.name, brand: p.brand, category: p.category, price: p.price, oldPrice: p.oldPrice, active: p.active, image: p.image, stock: p.stock,
+  colors: p.colors.map((c) => ({ id: c.id, name: c.name, hex: c.hex, variants: c.variants.map((v) => ({ id: v.id, size: v.size, stock: v.stock, sku: v.sku })) })) });
+on('GET', '/api/admin/inventory', () => { needAdmin(); return catalog({ all: true }).sort((a, z) => a.brand.name.localeCompare(z.brand.name) || a.id - z.id).map(inventoryRow); });
+on('PATCH', '/api/admin/inventory/:id', (q, b, prm) => {
+  needAdmin(); const p = db.products.find((x) => x.id === int(prm.id));
+  if (!p) fail(404, 'PRODUCT_NOT_FOUND');
+  const errors = {};
+  const price = b.price === undefined ? p.price : int(b.price, -1);
+  if (price <= 0) errors.price = 'INVALID';
+  const oldPrice = b.oldPrice === undefined ? p.oldPrice : (b.oldPrice ? int(b.oldPrice, 0) : null);
+  if (oldPrice != null && oldPrice <= price) errors.oldPrice = 'OLD_PRICE_LOWER';
+  const stocks = b.stocks && typeof b.stocks === 'object' ? b.stocks : {};
+  const vs = p.colors.flatMap((c) => c.variants);
+  Object.entries(stocks).forEach(([vid, n]) => {
+    if (!vs.some((v) => v.id === int(vid))) errors[`stock.${vid}`] = 'NOT_FOUND';
+    else if (!Number.isFinite(Number(n)) || Number(n) < 0 || Number(n) > 100000) errors[`stock.${vid}`] = 'INVALID';
+  });
+  if (Object.keys(errors).length) fail(422, 'VALIDATION_ERROR', errors);
+  Object.assign(p, { price, oldPrice, active: b.active === undefined ? p.active : !!b.active });
+  Object.entries(stocks).forEach(([vid, n]) => { vs.find((v) => v.id === int(vid)).stock = Math.round(Number(n)); });
+  return inventoryRow(shape(p, { unverified: true }));
 });
 on('GET', '/api/admin/brands', () => { needAdmin(); return [...db.brands].sort((a, z) => a.name.localeCompare(z.name)).map((b) => ({ ...b, products: db.products.filter((p) => p.brandId === b.id).length })); });
 const saveBrand = (b, id) => {

@@ -54,6 +54,56 @@ try {
   t((await req('/api/tryon/sessions/' + s.id)).body.status === 'connected', 'владелец видит подключение');
   t((await fetch(B + '/api/cart/items', { method: 'POST', body: '{}' })).status === 403, 'CSRF-защита');
   t((await req('/api/admin/stats')).status === 401, 'админка закрыта');
+
+  // --- бренды, категории, поиск, фильтры ---
+  const puma = (await req('/api/brands/puma')).body;
+  t(puma.brand.name === 'PUMA' && puma.items.length >= 3 && puma.items.every((p) => p.brand.slug === 'puma'), `страница PUMA: ${puma.items.length} товара, только PUMA`);
+  const slugs = meta.categories.map((c) => c.slug);
+  t(['tshirts', 'shirts', 'pants', 'jackets', 'shoes', 'accessories'].every((c) => slugs.includes(c)), 'категории: футболки, рубашки, брюки, куртки, обувь, аксессуары');
+  t(['nike', 'adidas', 'puma', 'zara', 'hm', 'new-balance'].every((b) => meta.brands.some((x) => x.slug === b && x.count > 0)), 'бренды Nike, adidas, PUMA, Zara, H&M, New Balance с товарами');
+  const logo = await fetch(B + '/media/brand/puma.svg').then((r) => r.text());
+  t(logo.includes('<path') && !/<script/i.test(logo), 'официальный логотип бренда отдаётся (SVG без скриптов)');
+  const fac = (await req('/api/products?brand=nike&limit=1')).body;
+  t(fac.facets && fac.facets.brand.nike === fac.total && fac.facets.category && fac.facets.price.max > 0, 'фасеты: счётчики по брендам, категориям и цене');
+  const stem = (await req('/api/products?q=' + encodeURIComponent('чёрная футболка') + '&limit=60')).body;
+  t(stem.total > 0 && stem.items.every((p) => p.category.slug === 'tshirts'), `поиск «чёрная футболка» понимает окончания: ${stem.total}`);
+  const byCat = (await req('/api/products?q=' + encodeURIComponent('рюкзак') + '&limit=60')).body;
+  t(byCat.items.some((p) => p.category.slug === 'accessories'), 'поиск по названию находит аксессуары');
+  const hits = (await req('/api/products?pop=hits&limit=60')).body;
+  t(hits.total > 0 && hits.items.every((p) => p.popularity >= 85), `фильтр «Хиты продаж»: ${hits.total}`);
+  const alias = (await req('/api/products/levis-510-skinny-jeans')).body;
+  t(alias.product && alias.product.slug === 'levis-511-slim-jeans', 'старый адрес переименованного товара ведёт на новый (QR-ценники не ломаются)');
+  const sorted = (await req('/api/products?sort=price_desc&limit=60&category=shoes')).body.items.map((p) => p.price);
+  t(sorted.every((x, i) => !i || sorted[i - 1] >= x), 'сортировка по цене');
+
+  // --- соответствие фото ---
+  const full = await Promise.all(all.slice(0, 60).map((p) => req('/api/products/' + p.slug).then((r) => r.body.product)));
+  const imgs = full.flatMap((p) => p.colors.map((c) => ({ p, c, im: c.images[0] })));
+  t(imgs.every(({ im }) => im && ['exact', 'brand', 'similar'].includes(im.match) && im.checks && im.checks.color && im.checks.type && im.checks.noForeignLogo), 'у каждого цвета главное фото проверено: цвет, тип, нет чужих логотипов');
+  t(imgs.filter(({ im }) => im.match !== 'similar').every(({ im }) => im.checks.brand), 'фото «точная модель» и «фото бренда» подтверждают бренд');
+
+  // --- админ: склад и цены, загрузка фото ---
+  cookie = '';
+  await req('/api/auth/login', 'POST', { email: 'admin@noirfit.kg', password: 'NoirAdmin2026' });
+  const inv = (await req('/api/admin/inventory')).body;
+  const row = inv.find((x) => x.slug === 'puma-suede-classic');
+  const v0 = row.colors[0].variants[0];
+  const upd = (await req('/api/admin/inventory/' + row.id, 'PATCH', { price: 8290, oldPrice: 8990, stocks: { [v0.id]: 7 } })).body;
+  t(upd.price === 8290 && upd.oldPrice === 8990 && upd.colors[0].variants[0].stock === 7, 'склад: цена, старая цена и остаток размера сохранены');
+  const pub = (await req('/api/products/puma-suede-classic')).body.product;
+  t(pub.price === 8290 && pub.colors[0].variants[0].stock === 7, 'изменения склада сразу видны в каталоге');
+  t((await req('/api/admin/inventory/' + row.id, 'PATCH', { price: 9000, oldPrice: 8000 })).status === 422, 'склад: старая цена ниже новой отклоняется');
+  const pngData = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+  const colorId = row.colors[0].id;
+  const foreign = await req(`/api/admin/products/${row.id}/images`, 'POST', { colorId, dataUrl: pngData, fileName: 'x.png', checks: { brand: true, model: true, color: true, type: true, noForeignLogo: false } });
+  t(foreign.status === 422 && foreign.body.details.checks === 'PHOTO_FOREIGN_LOGO', 'фото с чужим логотипом не загружается');
+  const ok2 = await req(`/api/admin/products/${row.id}/images`, 'POST', { colorId, dataUrl: pngData, fileName: 'puma-suede.png', checks: { brand: true, model: false, color: true, type: true, noForeignLogo: true } });
+  const added = ok2.body.allImages.find((i) => i.kind !== 'photo' && i.colorId === colorId);
+  t(ok2.status === 200 && added && added.match === 'brand', 'загруженное фото получило уровень «фото бренда»');
+  const rej = (await req('/api/admin/images/' + added.id, 'PUT', { checks: { brand: true, model: true, color: false, type: true, noForeignLogo: true } })).body;
+  t(rej.allImages.find((i) => i.id === added.id).verified === 0, 'при повторной проверке несовпадение цвета скрывает фото с витрины');
+  const audit = (await req('/api/admin/photo-audit')).body;
+  t(audit.byMatch.exact > 0 && Array.isArray(audit.needOfficial), `аудит фото: точная модель ${audit.byMatch.exact}, бренд ${audit.byMatch.brand}, иллюстрации ${audit.byMatch.similar}`);
 } finally { srv.kill(); fs.rmSync(dbDir, { recursive: true, force: true }); }
 console.log(fails ? `\n${fails} ошибок` : '\nВсе API-тесты пройдены');
 process.exit(fails ? 1 : 0);

@@ -8,51 +8,54 @@ NOIR FIT AI — официальные фото товаров
 [нет]   nike-air-force-1-07.jpg   — Кроссовки Nike Air Force 1 '07
 [нет]   nike-air-max-1-97-sean-wotherspoon.jpg   — Кроссовки Nike Air Max 1/97 Sean Wotherspoon
 [нет]   adidas-superstar.jpg   — Кеды adidas Superstar
+[нет]   puma-suede-classic.jpg   — Кеды PUMA Suede Classic
+[нет]   puma-clyde.jpg   — Кеды PUMA Clyde
+[нет]   puma-future-rider.jpg   — Кроссовки PUMA Future Rider
 [нет]   converse-chuck-taylor-all-star-hi.jpg   — Кеды Converse Chuck Taylor All Star Hi
 [нет]   vans-old-skool.jpg   — Кеды Vans Old Skool
 [нет]   new-balance-574.jpg   — Кроссовки New Balance 574
 [нет]   nike-sportswear-club-t-shirt.jpg   — Футболка Nike Sportswear Club
+[нет]   nike-sportswear-futura-logo-t-shirt-women.jpg   — Женская футболка Nike Sportswear с логотипом Futura
+[нет]   adidas-3-stripes-training-jersey.jpg   — Тренировочная футболка adidas с тремя полосками
 [нет]   uniqlo-u-crew-neck-t-shirt.jpg   — Футболка UNIQLO U Crew Neck
 [нет]   carhartt-wip-pocket-t-shirt.jpg   — Футболка Carhartt WIP Pocket
-[нет]   levis-original-housemark-tee.jpg   — Футболка Levi's Original Housemark
+[нет]   levis-classic-crewneck-t-shirt.jpg   — Футболка Levi's Classic Crewneck
 [нет]   h-and-m-regular-fit-t-shirt.jpg   — Футболка H&M Regular Fit
-[нет]   nike-sportswear-club-fleece-full-zip-hoodie.jpg   — Худи на молнии Nike Sportswear Club Fleece
-[нет]   nike-sportswear-club-fleece-crew.jpg   — Свитшот Nike Sportswear Club Fleece
+[нет]   uniqlo-easy-care-stretch-slim-fit-shirt.jpg   — Рубашка UNIQLO Easy Care Stretch Slim Fit
+[нет]   h-and-m-regular-fit-checked-cotton-shirt.jpg   — Рубашка H&M Regular Fit в клетку
+[нет]   zara-check-overshirt.jpg   — Рубашка-куртка Zara в клетку
+[нет]   h-and-m-oversized-linen-blend-shirt.jpg   — Рубашка H&M оверсайз из льна
 [нет]   champion-reverse-weave-hoodie.jpg   — Худи Champion Reverse Weave
-[нет]   adidas-adicolor-essentials-trefoil-hoodie.jpg   — Худи adidas Adicolor Essentials Trefoil
+[нет]   adidas-adicolor-classics-trefoil-hoodie.jpg   — Худи adidas Adicolor Classics Trefoil
 [нет]   uniqlo-sweat-pullover-hoodie.jpg   — Худи UNIQLO Sweat Pullover
+[нет]   calvin-klein-logo-crewneck-sweatshirt.jpg   — Свитшот Calvin Klein с логотипом
 [нет]   levis-501-original-fit-jeans.jpg   — Джинсы Levi's 501 Original Fit
 [нет]   levis-511-slim-jeans.jpg   — Джинсы Levi's 511 Slim
-[нет]   levis-510-skinny-jeans.jpg   — Джинсы Levi's 510 Skinny
 [нет]   wrangler-texas-regular-jeans.jpg   — Джинсы Wrangler Texas Regular
-[нет]   the-north-face-1996-retro-nuptse-jacket.jpg   — Пуховик The North Face 1996 Retro Nuptse
+[нет]   levis-xx-chino-standard-taper.jpg   — Брюки-чинос Levi's XX Chino Standard Taper
+[нет]   uniqlo-smart-ankle-pants.jpg   — Брюки UNIQLO Smart Ankle
+[нет]   zara-high-waist-wide-leg-trousers.jpg   — Широкие брюки Zara с высокой посадкой
+[нет]   the-north-face-aconcagua-jacket.jpg   — Пуховик The North Face Aconcagua
 [нет]   columbia-puffect-jacket.jpg   — Куртка Columbia Puffect
-[нет]   levis-trucker-jacket.jpg   — Джинсовая куртка Levi's Trucker
-[нет]   wrangler-icons-denim-jacket.jpg   — Джинсовая куртка Wrangler Icons
 [есть]  prada-re-nylon-belted-jacket.jpg   — Куртка Prada Re-Nylon с ремнём
-[нет]   zara-faux-leather-biker-jacket.jpg   — Куртка-косуха Zara из эко-кожи
+[нет]   zara-faux-leather-jacket.jpg   — Куртка Zara из эко-кожи
 [нет]   nike-sportswear-phoenix-fleece-oversized-hoodie.jpg   — Женское худи Nike Sportswear Phoenix Fleece оверсайз
-[нет]   nike-sportswear-club-fleece-hoodie-women.jpg   — Женское худи Nike Sportswear Club Fleece
-[нет]   adidas-adicolor-essentials-fleece-hoodie-women.jpg   — Женское худи adidas Adicolor Essentials Fleece
 [нет]   champion-reverse-weave-hoodie-women.jpg   — Женское худи Champion Reverse Weave
-[нет]   h-and-m-oversized-hoodie.jpg   — Худи H&M оверсайз
-[нет]   uniqlo-sweat-full-zip-hoodie-women.jpg   — Женское худи на молнии UNIQLO Sweat
-[нет]   zara-soft-knit-sweater.jpg   — Мягкий вязаный свитер Zara
-[нет]   zara-cable-knit-sweater.jpg   — Свитер Zara с косами
+[нет]   h-and-m-zip-through-hoodie.jpg   — Худи H&M на молнии
+[нет]   uniqlo-sweat-pullover-hoodie-women.jpg   — Женское худи UNIQLO Sweat Pullover
+[нет]   zara-chunky-cable-knit-sweater.jpg   — Объёмный свитер Zara с косами
+[нет]   zara-openwork-knit-sweater-with-collar.jpg   — Ажурный свитер Zara с воротником
 [нет]   uniqlo-souffle-yarn-crew-neck-sweater.jpg   — Свитер UNIQLO Souffle Yarn с круглым вырезом
 [нет]   h-and-m-rib-knit-turtleneck-sweater.jpg   — Водолазка H&M в рубчик
 [нет]   levis-the-perfect-tee.jpg   — Женская футболка Levi's The Perfect Tee
-[нет]   h-and-m-fitted-cotton-t-shirt.jpg   — Женская приталенная футболка H&M
+[нет]   h-and-m-oversized-cotton-t-shirt.jpg   — Женская футболка H&M оверсайз
 [нет]   levis-501-original-jeans-women.jpg   — Женские джинсы Levi's 501 Original
-[нет]   zara-wide-leg-high-waist-jeans.jpg   — Широкие джинсы Zara с высокой посадкой
 [нет]   levis-original-trucker-jacket-women.jpg   — Женская джинсовая куртка Levi's Original Trucker
-[нет]   the-north-face-1996-retro-nuptse-jacket-women.jpg   — Женский пуховик The North Face 1996 Retro Nuptse
-[нет]   carhartt-wip-hooded-chase-sweat.jpg   — Худи Carhartt WIP Hooded Chase
-[нет]   the-north-face-drew-peak-hoodie.jpg   — Худи The North Face Drew Peak
 [нет]   nike-sportswear-club-fleece-pullover-hoodie.jpg   — Худи Nike Sportswear Club Fleece
-[нет]   h-and-m-relaxed-fit-hoodie.jpg   — Худи H&M Relaxed Fit
-[нет]   champion-reverse-weave-crewneck-sweatshirt.jpg   — Свитшот Champion Reverse Weave
+[нет]   h-and-m-relaxed-fit-short-sleeve-hoodie.jpg   — Худи H&M Relaxed Fit с коротким рукавом
 [нет]   zara-textured-knit-sweater.jpg   — Фактурный свитер Zara
-[нет]   uniqlo-extra-fine-merino-crew-neck-sweater.jpg   — Свитер UNIQLO Extra Fine Merino
-[нет]   levis-battery-crewneck-sweater.jpg   — Свитер Levi's Battery
-[нет]   h-and-m-regular-fit-fine-knit-jumper.jpg   — Джемпер H&M тонкой вязки
+[нет]   uniqlo-extra-fine-merino-ribbed-turtleneck.jpg   — Водолазка UNIQLO Extra Fine Merino в рубчик
+[нет]   nike-air-jordan-jumpman-snapback-cap.jpg   — Кепка Nike Air Jordan Jumpman Snapback
+[нет]   uniqlo-heattech-knitted-beanie.jpg   — Шапка-бини UNIQLO HEATTECH
+[нет]   herschel-supply-co-classic-backpack-camo.jpg   — Рюкзак Herschel Supply Co. Classic камуфляж
+[нет]   h-and-m-cotton-canvas-tote-bag.jpg   — Сумка-шопер H&M из хлопкового канваса

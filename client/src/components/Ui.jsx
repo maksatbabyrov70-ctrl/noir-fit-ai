@@ -31,6 +31,7 @@ export function Field({ label, error, hint, children, className = '' }) {
 }
 
 export function Modal({ open, onClose, title, children, wide, className = '' }) {
+  const { t } = useApp();
   useEffect(() => {
     if (!open) return undefined;
     const onKey = (e) => e.key === 'Escape' && onClose();
@@ -44,7 +45,7 @@ export function Modal({ open, onClose, title, children, wide, className = '' }) 
       <div className={`modal ${wide ? 'modal-wide' : ''} ${className}`} role="dialog" aria-modal="true" aria-label={title}>
         <div className="modal-head">
           <h3>{title}</h3>
-          <button className="icon-btn" onClick={onClose} aria-label="close"><IconClose /></button>
+          <button className="icon-btn" onClick={onClose} aria-label={t('common.close')}><IconClose /></button>
         </div>
         <div className="modal-body">{children}</div>
       </div>

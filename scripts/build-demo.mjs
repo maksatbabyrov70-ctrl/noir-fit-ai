@@ -35,7 +35,11 @@ if (fs.existsSync(photosDir)) {
   }
 }
 const sig = Object.entries(photos).map(([k, v]) => k + v.length + v.map((x) => x.url.length).join('.')).join('|');
-const photoScript = `<script>window.__NOIR_PHOTOS=${JSON.stringify(photos)};window.__NOIR_PHOTOS_SIG=${JSON.stringify(String(sig.length) + '-' + Object.keys(photos).length)};</script>`;
+// логотипы брендов (server/brand-logos/*.svg) тоже встраиваются в файл
+const logos = {};
+const logoDir = path.join(root, 'server', 'brand-logos');
+if (fs.existsSync(logoDir)) for (const f of fs.readdirSync(logoDir)) if (f.endsWith('.svg')) logos[f.slice(0, -4)] = fs.readFileSync(path.join(logoDir, f), 'utf8');
+const photoScript = `<script>window.__NOIR_PHOTOS=${JSON.stringify(photos)};window.__NOIR_PHOTOS_SIG=${JSON.stringify(String(sig.length) + '-' + Object.keys(photos).length)};window.__NOIR_LOGOS=${JSON.stringify(logos).replace(/<\//g, '<\\/')};</script>`;
 const html = `<!DOCTYPE html>
 <html lang="ru">
 <head>
@@ -59,4 +63,4 @@ const docs = path.join(root, 'docs');
 fs.mkdirSync(docs, { recursive: true });
 fs.writeFileSync(path.join(docs, 'index.html'), html);
 fs.writeFileSync(path.join(docs, '.nojekyll'), '');
-console.log('dist-demo/index.html', (html.length / 1024).toFixed(0) + ' KB', '· официальных фото:', Object.values(photos).flat().length);
+console.log('dist-demo/index.html', (html.length / 1024).toFixed(0) + ' KB', '· официальных фото:', Object.values(photos).flat().length, '· логотипов брендов:', Object.keys(logos).length);

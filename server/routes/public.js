@@ -1,4 +1,6 @@
 'use strict';
+const fs = require('fs');
+const path = require('path');
 const { db } = require('../db');
 const { fail, send } = require('../http');
 const S = require('../services');
@@ -7,6 +9,17 @@ const qr = require('../lib/qr');
 const fashn = require('../lib/fashn');
 const payments = require('../lib/payments');
 const { publicBaseUrl } = require('../lib/net');
+
+const LOGO_DIR = path.join(__dirname, '..', 'brand-logos');
+const logoCache = new Map();
+function brandLogoFile(slug) {
+  if (!/^[a-z0-9-]+$/.test(slug)) return null;
+  if (!logoCache.has(slug)) {
+    const f = path.join(LOGO_DIR, `${slug}.svg`);
+    logoCache.set(slug, fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null);
+  }
+  return logoCache.get(slug);
+}
 
 module.exports = (r) => {
   r.get('/api/health', () => ({ ok: true, time: new Date().toISOString() }));
@@ -24,6 +37,7 @@ module.exports = (r) => {
     return {
       brands, categories, colors: Object.values(colorMap), sizes,
       priceRange: { min: Math.min(...prices, 0), max: Math.max(...prices, 0) },
+      hitsFrom: require('../lib/catalog-query').HITS_FROM,
       features: { ai: fashn.isConfigured(), live: require('../lib/decart').isConfigured(), onlinePayment: payments.isOnlineAvailable(), paymentProvider: payments.providerName() },
       publicUrl: publicBaseUrl(ctx.req),
     };
@@ -47,15 +61,18 @@ module.exports = (r) => {
     const all = S.loadCatalog();
     return rows.map((b) => {
       const items = all.filter((p) => p.brand.slug === b.slug);
-      return { slug: b.slug, name: b.name, country: b.country, founded: b.founded, description: S.P(b.description), logo: b.logo_url, accent: b.accent, count: items.length, cover: items[0] ? items[0].image : null };
+      const cats = [...new Set(items.map((p) => p.category.slug))];
+      return { slug: b.slug, name: b.name, country: b.country, founded: b.founded, description: S.P(b.description), logo: b.logo_url, accent: b.accent, count: items.length, cover: items[0] ? items[0].image : null, covers: items.slice(0, 3).map((p) => p.image).filter(Boolean), categories: cats };
     });
   });
 
   r.get('/api/brands/:slug', (ctx) => {
     const b = db.prepare('SELECT * FROM brands WHERE slug=? AND active=1').get(ctx.params.slug);
     if (!b) fail(404, 'BRAND_NOT_FOUND');
-    const res = S.searchProducts(S.loadCatalog(), { ...ctx.query, brand: b.slug, limit: 60 });
-    return { brand: { slug: b.slug, name: b.name, country: b.country, founded: b.founded, description: S.P(b.description), logo: b.logo_url, accent: b.accent }, ...res };
+    const all = S.loadCatalog();
+    const res = S.searchProducts(all, { limit: 24, ...ctx.query, brand: b.slug });
+    const count = all.filter((p) => p.brand.slug === b.slug).length;
+    return { brand: { slug: b.slug, name: b.name, country: b.country, founded: b.founded, description: S.P(b.description), logo: b.logo_url, accent: b.accent, count }, ...res };
   });
 
   // Изображения изделий: цвет и тип берутся из варианта товара
@@ -64,11 +81,13 @@ module.exports = (r) => {
     const view = ['front', 'detail', 'flat'].includes(ctx.query.view) ? ctx.query.view : 'front';
     send(ctx.res, 200, garmentSvg({ type: ctx.params.type, hex, view }), { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'public, max-age=86400' });
   });
+  // Логотип бренда: файл из server/brand-logos (Wikimedia Commons), иначе нейтральная текстовая плашка
   r.get('/media/brand/:file', (ctx) => {
     const slug = ctx.params.file.replace(/\.svg$/, '');
     const b = db.prepare('SELECT name, accent FROM brands WHERE slug=?').get(slug);
     if (!b) fail(404, 'BRAND_NOT_FOUND');
-    send(ctx.res, 200, brandMarkSvg(b.name, b.accent), { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'public, max-age=3600' });
+    const svg = brandLogoFile(slug) || brandMarkSvg(b.name, b.accent);
+    send(ctx.res, 200, svg, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'public, max-age=3600', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'" });
   });
 
   // Статический QR-код товара (для ценника / витрины): открывает мобильную страницу товара

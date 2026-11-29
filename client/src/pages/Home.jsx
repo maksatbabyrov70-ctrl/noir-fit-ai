@@ -127,6 +127,17 @@ export default function Home() {
         </div>
         <div className="cat-grid">
           {meta ? meta.categories.map((c) => <CategoryTile key={c.slug} c={c} />) : <Spinner />}
+          {meta && (
+            <Link to="/brands" className="cat-tile cat-brands">
+              <div className="cat-media">
+                <div className="cat-logos">
+                  {meta.brands.filter((b) => b.count > 0).slice(0, 6).map((b) => <span key={b.slug}><img src={b.logo || media(`/media/brand/${b.slug}.svg`)} alt={b.name} loading="lazy" /></span>)}
+                </div>
+              </div>
+              <h3>{t('home.allBrands')}</h3>
+              <span>{t('home.brandsCount', { n: meta.brands.length })}</span>
+            </Link>
+          )}
         </div>
         <div className="gender-row">
           <Link to="/catalog?gender=women" className="gender-tile dark"><h3>{t('nav.women')}</h3><IconArrow /></Link>

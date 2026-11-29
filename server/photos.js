@@ -51,8 +51,9 @@ function importPhotos() {
     const name = `official-${hash}.${ext}`;
     fs.writeFileSync(path.join(dir, name), buf);
     const kind = m[3] ? 'cutout' : 'upload';
-    db.prepare('INSERT INTO product_images (product_id, color_id, url, kind, sort, verified, credit) VALUES (?,?,?,?,?,1,?)')
-      .run(p.id, color.id, `/uploads/products/${p.id}/${name}`, kind, idx - 100, J({ source: 'official', file, hash, match: 'exact' }));
+    db.prepare("INSERT INTO product_images (product_id, color_id, url, kind, sort, verified, credit, match, checks, checked_at) VALUES (?,?,?,?,?,1,?, 'exact', ?, datetime('now'))")
+      .run(p.id, color.id, `/uploads/products/${p.id}/${name}`, kind, idx - 100, J({ source: 'official', file, hash, match: 'exact' }),
+        J({ brand: true, model: true, color: true, type: true, noForeignLogo: true }));
     added++;
   }
   // у товаров с официальными фото прячем иллюстративные и нарисованные изображения

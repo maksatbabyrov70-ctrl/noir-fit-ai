@@ -5,7 +5,7 @@ import { get, post, put, del } from '../lib/api.js';
 import { Spinner, Empty, Field, Modal } from '../components/Ui.jsx';
 import { ProductGrid } from '../components/ProductCard.jsx';
 import { OrderItems } from './Shop.jsx';
-import { date } from '../lib/format.js';
+import { date, cityList, defaultCity } from '../lib/format.js';
 import { IconTrash, IconEdit, IconPlus, IconDownload, IconSpark } from '../components/Icons.jsx';
 
 export function AuthPage({ mode }) {
@@ -32,7 +32,7 @@ export function AuthPage({ mode }) {
         <h1>{mode === 'login' ? t('auth.login') : t('auth.register')}</h1>
         <p className="muted">{mode === 'login' ? t('auth.loginText') : t('auth.registerText')}</p>
         {mode === 'register' && <Field label={t('checkout.name')} error={errors.name}><input value={f.name} onChange={set('name')} autoComplete="name" /></Field>}
-        <Field label="Email" error={errors.email}><input type="email" value={f.email} onChange={set('email')} autoComplete="email" /></Field>
+        <Field label={t('auth.email')} error={errors.email}><input type="email" value={f.email} onChange={set('email')} autoComplete="email" /></Field>
         {mode === 'register' && <Field label={t('checkout.phone')} error={errors.phone} hint={t('common.optional')}><input type="tel" value={f.phone} onChange={set('phone')} autoComplete="tel" placeholder="+996 700 123 456" /></Field>}
         <Field label={t('auth.password')} error={errors.password} hint={mode === 'register' ? t('auth.passwordHint') : null}><input type="password" value={f.password} onChange={set('password')} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} /></Field>
         {err && <div className="alert alert-error">{err}</div>}
@@ -94,7 +94,7 @@ function Profile() {
     <div className="two-col">
       <form className="card" onSubmit={save}>
         <h3>{t('account.profile')}</h3>
-        <Field label="Email"><input value={user.email} disabled /></Field>
+        <Field label={t('auth.email')}><input value={user.email} disabled /></Field>
         <Field label={t('checkout.name')} error={errors.name}><input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
         <Field label={t('checkout.phone')} error={errors.phone}><input value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} type="tel" /></Field>
         <Field label={t('nav.language')}>
@@ -148,9 +148,9 @@ function Favorites() {
   return <ProductGrid items={list} />;
 }
 
-const emptyAddr = { label: '', recipient: '', phone: '', city: 'Бишкек', street: '', apt: '', isDefault: false };
+const emptyAddr = (lang) => ({ label: '', recipient: '', phone: '', city: defaultCity(lang), street: '', apt: '', isDefault: false });
 function Addresses() {
-  const { t, toast, errText, user } = useApp();
+  const { t, toast, errText, user, lang } = useApp();
   const [list, setList] = useState(null);
   const [edit, setEdit] = useState(null);
   const [errors, setErrors] = useState({});
@@ -179,7 +179,7 @@ function Addresses() {
             </div>
           </div>
         ))}
-        <button className="card addr-add" onClick={() => setEdit({ ...emptyAddr, recipient: user.name, phone: user.phone || '' })}><IconPlus /> {t('account.addAddress')}</button>
+        <button className="card addr-add" onClick={() => setEdit({ ...emptyAddr(lang), recipient: user.name, phone: user.phone || '' })}><IconPlus /> {t('account.addAddress')}</button>
       </div>
       <Modal open={!!edit} onClose={() => setEdit(null)} title={edit?.id ? t('common.edit') : t('account.addAddress')}>
         {edit && (
@@ -187,7 +187,7 @@ function Addresses() {
             <Field label={t('account.addrLabel')} hint={t('common.optional')} className="span-2"><input value={edit.label} onChange={s('label')} placeholder={t('account.addrLabelPh')} /></Field>
             <Field label={t('account.recipient')} error={errors.recipient}><input value={edit.recipient} onChange={s('recipient')} /></Field>
             <Field label={t('checkout.phone')} error={errors.phone}><input value={edit.phone} onChange={s('phone')} type="tel" /></Field>
-            <Field label={t('checkout.city')} error={errors.city}><input value={edit.city} onChange={s('city')} /></Field>
+            <Field label={t('checkout.city')} error={errors.city}><input list="kg-cities-acc" value={edit.city} onChange={s('city')} /><datalist id="kg-cities-acc">{cityList(lang).map((c) => <option key={c} value={c} />)}</datalist></Field>
             <Field label={t('account.street')} error={errors.street}><input value={edit.street} onChange={s('street')} /></Field>
             <Field label={t('account.apt')} hint={t('common.optional')}><input value={edit.apt} onChange={s('apt')} /></Field>
             <label className="check span-2"><input type="checkbox" checked={edit.isDefault} onChange={s('isDefault')} /> <span>{t('account.makeDefault')}</span></label>

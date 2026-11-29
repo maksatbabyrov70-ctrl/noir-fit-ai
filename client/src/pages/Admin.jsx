@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useApp } from '../lib/store.jsx';
 import { Link, navigate } from '../lib/router.jsx';
-import { get, post, put, del, fileToDataUrl } from '../lib/api.js';
+import { get, post, put, patch, del, fileToDataUrl } from '../lib/api.js';
 import { Spinner, Empty, Field, Modal, ColorDot } from '../components/Ui.jsx';
 import { OrderItems } from './Shop.jsx';
 import { BrandLogo } from './Brands.jsx';
@@ -9,7 +9,9 @@ import { date, confirmAction } from '../lib/format.js';
 import { IconPlus, IconTrash, IconEdit, IconImage, IconCheck, IconArrow } from '../components/Icons.jsx';
 import { loadImage } from '../lib/tryon-engine.js';
 
-const TABS = ['dashboard', 'products', 'brands', 'categories', 'orders', 'promos', 'photos'];
+const TABS = ['dashboard', 'products', 'inventory', 'brands', 'categories', 'orders', 'promos', 'photos'];
+const CHECK_KEYS = ['brand', 'model', 'color', 'type', 'noForeignLogo'];
+const matchOf = (c) => (!(c.color && c.type && c.noForeignLogo) ? 'rejected' : c.brand && c.model ? 'exact' : c.brand ? 'brand' : 'similar');
 const TYPES = ['tshirt', 'longsleeve', 'shirt', 'hoodie', 'jacket', 'puffer', 'pants', 'jeans', 'shorts', 'dress', 'skirt', 'sneakers', 'boots', 'cap', 'bag', 'backpack'];
 const SIZE_PRESETS = { apparel: ['XS', 'S', 'M', 'L', 'XL', 'XXL'], pants: ['28', '30', '32', '34', '36'], shoes: ['38', '39', '40', '41', '42', '43', '44', '45'], one: ['ONE SIZE'] };
 const STATUSES = ['new', 'confirmed', 'shipped', 'delivered', 'cancelled'];
@@ -30,6 +32,7 @@ export default function AdminPage({ params }) {
       <main className="admin-main">
         {tab === 'dashboard' && <Dashboard />}
         {tab === 'products' && (params.id ? <ProductEditor id={params.id} /> : <Products />)}
+        {tab === 'inventory' && <Inventory />}
         {tab === 'brands' && <Brands />}
         {tab === 'categories' && <Categories />}
         {tab === 'orders' && <Orders />}
@@ -134,6 +137,7 @@ function ProductEditor({ id }) {
   const [errors, setErrors] = useState({});
   const [busy, setBusy] = useState(false);
   const [upload, setUpload] = useState(null);
+  const [checkEdit, setCheckEdit] = useState(null);
 
   const loadP = () => get(`/api/admin/products/${id}`).then((d) => setP({ ...d, colors: d.colors.map((c) => ({ ...c, variants: c.variants.map((v) => ({ ...v })) })) })).catch(() => setP(false));
   useEffect(() => {
@@ -173,11 +177,11 @@ function ProductEditor({ id }) {
       const target = hexRgb(color.hex);
       if (dc && Math.hypot(dc[0] - target[0], dc[1] - target[1], dc[2] - target[2]) > 140) warn = 'color';
     } catch { /* ignore */ }
-    setUpload({ colorId, dataUrl, fileName: file.name, confirm: false, warn, force: false, forAr: file.type === 'image/png' });
+    setUpload({ colorId, dataUrl, fileName: file.name, checks: Object.fromEntries(CHECK_KEYS.map((k) => [k, false])), warn, force: false, forAr: file.type === 'image/png' });
   };
   const doUpload = async () => {
     try {
-      const r = await post(`/api/admin/products/${p.id}/images`, { colorId: upload.colorId, dataUrl: upload.dataUrl, fileName: upload.fileName, confirmMatch: upload.confirm, force: upload.force, forAr: upload.forAr });
+      const r = await post(`/api/admin/products/${p.id}/images`, { colorId: upload.colorId, dataUrl: upload.dataUrl, fileName: upload.fileName, checks: upload.checks, force: upload.force, forAr: upload.forAr });
       setUpload(null); toast(t('admin.photoUploaded'), 'ok');
       setP((x) => ({ ...x, allImages: r.allImages }));
     } catch (e) {
@@ -193,6 +197,7 @@ function ProductEditor({ id }) {
   };
 
   const brand = brands.find((b) => b.id === Number(p.brandId));
+  const uploadMatch = upload ? matchOf(upload.checks) : null;
   return (
     <form onSubmit={save} className="editor">
       <div className="row-between">
@@ -241,7 +246,7 @@ function ProductEditor({ id }) {
         <div key={c.id || `n${i}`} className="card color-card">
           <div className="color-card-head">
             <input type="color" value={c.hex} onChange={(e) => setColor(i, 'hex', e.target.value)} aria-label="HEX" />
-            <input className="input sm" value={c.code} onChange={(e) => setColor(i, 'code', e.target.value)} placeholder="code (black)" />
+            <input className="input sm" value={c.code} onChange={(e) => setColor(i, 'code', e.target.value)} placeholder={t('admin.colorCodePh')} />
             {['ru', 'ky', 'en'].map((l) => <input key={l} className="input sm" value={c.name[l]} onChange={(e) => setColor(i, 'name', { ...c.name, [l]: e.target.value })} placeholder={`${t('product.color')} ${l.toUpperCase()}`} />)}
             <button type="button" className="icon-btn sm" onClick={() => set('colors', p.colors.filter((_, j) => j !== i))} aria-label={t('common.delete')} disabled={p.colors.length === 1}><IconTrash size={16} /></button>
           </div>
@@ -267,6 +272,11 @@ function ProductEditor({ id }) {
                   <div key={im.id} className="photo">
                     <img src={im.url} alt="" />
                     <span className={`tag ${im.kind !== 'generated' ? '' : 'tag-light'}`}>{im.kind === 'cutout' ? 'AR' : im.kind === 'photo' ? 'Pexels' : im.kind === 'upload' ? t('admin.photoReal') : t('admin.photoGen')}{idx === 0 ? ' · 1' : ''}</span>
+                    {im.kind !== 'generated' && (
+                      <button type="button" className={`match-badge m-${im.match || 'none'} ${im.verified ? '' : 'off'}`} onClick={() => setCheckEdit({ id: im.id, url: im.url, checks: { ...Object.fromEntries(CHECK_KEYS.map((k) => [k, false])), ...(im.checks || {}) } })} title={t('admin.recheck')}>
+                        {t(`match.${im.match || 'none'}`)}
+                      </button>
+                    )}
                     <div className="photo-actions">
                       {idx > 0 && <button type="button" onClick={() => imgAction(im.id, { makeMain: true })} title={t('admin.makeMain')}><IconCheck size={14} /></button>}
                       <select value={im.colorId} onChange={(e) => imgAction(im.id, { colorId: Number(e.target.value) })} title={t('admin.moveTo')} aria-label={t('admin.moveTo')}>
@@ -295,8 +305,29 @@ function ProductEditor({ id }) {
             {upload.warn === 'color' && <div className="alert">{t('admin.colorWarn')}</div>}
             {upload.brandWarn && <div className="alert alert-error">{t('admin.brandWarn', { brand: upload.brandWarn })}<label className="check"><input type="checkbox" checked={upload.force} onChange={(e) => setUpload({ ...upload, force: e.target.checked })} /> <span>{t('admin.forceUpload')}</span></label></div>}
             <label className="check"><input type="checkbox" checked={!!upload.forAr} onChange={(e) => setUpload({ ...upload, forAr: e.target.checked })} /> <span>{t('admin.forAr')}</span></label>
-            <label className="check"><input type="checkbox" checked={upload.confirm} onChange={(e) => setUpload({ ...upload, confirm: e.target.checked })} /> <span>{t('admin.confirmMatch')}</span></label>
-            <button type="button" className="btn btn-block" disabled={!upload.confirm || (upload.brandWarn && !upload.force)} onClick={doUpload}>{t('admin.upload')}</button>
+            <fieldset className="match-checks">
+              <legend>{t('admin.confirmMatch')}</legend>
+              {CHECK_KEYS.map((k) => (
+                <label key={k} className="check"><input type="checkbox" checked={upload.checks[k]} onChange={(e) => setUpload({ ...upload, checks: { ...upload.checks, [k]: e.target.checked } })} /> <span>{t(`photo.check.${k}`)}</span></label>
+              ))}
+              <p className={`match-result m-${uploadMatch}`}>{t(`match.${uploadMatch}`)} — {t(`match.${uploadMatch}.text`)}</p>
+            </fieldset>
+            <button type="button" className="btn btn-block" disabled={uploadMatch === 'rejected' || (upload.brandWarn && !upload.force)} onClick={doUpload}>{t('admin.upload')}</button>
+          </div>
+        )}
+      </Modal>
+      <Modal open={!!checkEdit} onClose={() => setCheckEdit(null)} title={t('admin.recheck')}>
+        {checkEdit && (
+          <div className="upload-check">
+            <img src={checkEdit.url} alt="" />
+            <fieldset className="match-checks">
+              <legend>{t('admin.confirmMatch')}</legend>
+              {CHECK_KEYS.map((k) => (
+                <label key={k} className="check"><input type="checkbox" checked={checkEdit.checks[k]} onChange={(e) => setCheckEdit({ ...checkEdit, checks: { ...checkEdit.checks, [k]: e.target.checked } })} /> <span>{t(`photo.check.${k}`)}</span></label>
+              ))}
+              <p className={`match-result m-${matchOf(checkEdit.checks)}`}>{t(`match.${matchOf(checkEdit.checks)}`)} — {t(`match.${matchOf(checkEdit.checks)}.text`)}</p>
+            </fieldset>
+            <button type="button" className="btn btn-block" onClick={async () => { await imgAction(checkEdit.id, { checks: checkEdit.checks }); setCheckEdit(null); toast(t('toast.saved'), 'ok'); }}>{t('common.save')}</button>
           </div>
         )}
       </Modal>
@@ -451,6 +482,99 @@ function Promos() {
   );
 }
 
+/* ---------- Склад и цены ---------- */
+function InventoryRow({ p, onSaved }) {
+  const { t, tr, toast, errText, fmt } = useApp();
+  const init = () => ({ price: String(p.price), oldPrice: p.oldPrice ? String(p.oldPrice) : '', active: p.active, stocks: {} });
+  const [d, setD] = useState(init);
+  const [errors, setErrors] = useState({});
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setD(init()); setErrors({}); }, [p]);
+  const stockOf = (v) => (d.stocks[v.id] !== undefined ? d.stocks[v.id] : String(v.stock));
+  const dirty = d.price !== String(p.price) || d.oldPrice !== (p.oldPrice ? String(p.oldPrice) : '') || d.active !== p.active || Object.keys(d.stocks).length > 0;
+  const total = p.colors.reduce((s, c) => s + c.variants.reduce((x, v) => x + (Number(stockOf(v)) || 0), 0), 0);
+  const save = async () => {
+    setBusy(true); setErrors({});
+    try {
+      const stocks = Object.fromEntries(Object.entries(d.stocks).map(([k, v]) => [k, Number(v)]));
+      const r = await patch(`/api/admin/inventory/${p.id}`, { price: Number(d.price), oldPrice: d.oldPrice ? Number(d.oldPrice) : null, active: d.active, stocks });
+      onSaved(r); toast(t('toast.saved'), 'ok');
+    } catch (e) { setErrors(e.details || {}); toast(errText(e), 'error'); } finally { setBusy(false); }
+  };
+  return (
+    <div className={`inv-row card ${p.active ? '' : 'inactive'} ${dirty ? 'dirty' : ''}`}>
+      <div className="inv-head">
+        <img src={p.image} alt="" className="thumb" />
+        <div className="inv-title"><small>{p.brand.name} · {tr(p.category.name)}</small><Link to={`/admin/products/${p.id}`}>{tr(p.name)}</Link></div>
+        <label className={`inv-field ${errors.price ? 'has-error' : ''}`}><span>{t('admin.f.price')}</span><input type="number" min="1" inputMode="numeric" value={d.price} onChange={(e) => setD({ ...d, price: e.target.value })} /></label>
+        <label className={`inv-field ${errors.oldPrice ? 'has-error' : ''}`}><span>{t('admin.f.oldPrice')}</span><input type="number" min="0" inputMode="numeric" value={d.oldPrice} placeholder="—" onChange={(e) => setD({ ...d, oldPrice: e.target.value })} /></label>
+        <label className="check"><input type="checkbox" checked={d.active} onChange={(e) => setD({ ...d, active: e.target.checked })} /> <span>{t('admin.active')}</span></label>
+        <span className={`inv-total ${total === 0 ? 'danger' : ''}`}>{t('admin.inv.total', { n: total })}</span>
+        <button type="button" className="btn btn-sm" disabled={!dirty || busy} onClick={save}>{busy ? t('common.wait') : t('common.save')}</button>
+      </div>
+      {(errors.price || errors.oldPrice) && <p className="field-error">{errText(errors.oldPrice || errors.price)}</p>}
+      {p.colors.map((c) => (
+        <div key={c.id} className="inv-color">
+          <span className="inv-color-name"><ColorDot hex={c.hex} size="sm" /> {tr(c.name)}</span>
+          <div className="inv-sizes">
+            {c.variants.map((v) => {
+              const val = stockOf(v);
+              return (
+                <label key={v.id} className={`inv-size ${Number(val) === 0 ? 'zero' : Number(val) <= 2 ? 'low' : ''} ${errors[`stock.${v.id}`] ? 'has-error' : ''}`} title={v.sku}>
+                  <span>{v.size}</span>
+                  <input type="number" min="0" inputMode="numeric" value={val} aria-label={`${tr(c.name)} ${v.size}`}
+                    onChange={(e) => setD({ ...d, stocks: { ...d.stocks, [v.id]: e.target.value } })} />
+                </label>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+      {dirty && Number(d.price) > 0 && Number(d.price) !== p.price && <p className="muted small">{fmt(p.price)} → <strong>{fmt(Number(d.price))}</strong></p>}
+    </div>
+  );
+}
+
+function Inventory() {
+  const { t } = useApp();
+  const [list, setList] = useState(null);
+  const [q, setQ] = useState('');
+  const [brand, setBrand] = useState('');
+  const [onlyLow, setOnlyLow] = useState(false);
+  useEffect(() => { get('/api/admin/inventory').then(setList).catch(() => setList([])); }, []);
+  if (!list) return <Spinner />;
+  const low = q.toLowerCase();
+  const brands = [...new Map(list.map((p) => [p.brand.slug, p.brand])).values()];
+  const rows = list.filter((p) => (!low || [p.name.ru, p.name.en, p.name.ky, p.brand.name].join(' ').toLowerCase().includes(low))
+    && (!brand || p.brand.slug === brand)
+    && (!onlyLow || p.colors.some((c) => c.variants.some((v) => v.stock <= 2))));
+  const totalStock = list.reduce((s, p) => s + p.stock, 0);
+  const zero = list.reduce((s, p) => s + p.colors.reduce((x, c) => x + c.variants.filter((v) => v.stock === 0).length, 0), 0);
+  return (
+    <>
+      <h1>{t('admin.inventory')}</h1>
+      <p className="muted">{t('admin.inv.intro')}</p>
+      <div className="stat-grid">
+        <div className="stat"><small>{t('admin.stat.products')}</small><strong>{list.length}</strong></div>
+        <div className="stat"><small>{t('admin.inv.units')}</small><strong>{totalStock}</strong></div>
+        <div className="stat"><small>{t('admin.inv.zero')}</small><strong className={zero ? 'danger' : ''}>{zero}</strong></div>
+      </div>
+      <div className="inv-filters">
+        <input className="input" placeholder={t('search.placeholder')} value={q} onChange={(e) => setQ(e.target.value)} />
+        <select className="select" value={brand} onChange={(e) => setBrand(e.target.value)} aria-label={t('nav.brands')}>
+          <option value="">{t('nav.brands')}: {t('catalog.all')}</option>
+          {brands.map((b) => <option key={b.slug} value={b.slug}>{b.name}</option>)}
+        </select>
+        <label className="check"><input type="checkbox" checked={onlyLow} onChange={(e) => setOnlyLow(e.target.checked)} /> <span>{t('admin.inv.onlyLow')}</span></label>
+      </div>
+      <div className="inv-list">
+        {rows.map((p) => <InventoryRow key={p.id} p={p} onSaved={(r) => setList((l) => l.map((x) => (x.id === r.id ? r : x)))} />)}
+        {rows.length === 0 && <p className="muted">{t('search.nothing')}</p>}
+      </div>
+    </>
+  );
+}
+
 function PhotoAudit() {
   const { t, tr } = useApp();
   const [a, setA] = useState(null);
@@ -463,14 +587,24 @@ function PhotoAudit() {
       <p className="muted">{t('admin.auditIntro')}</p>
       <div className="stat-grid">
         <div className="stat"><small>{t('admin.audit.total')}</small><strong>{a.total}</strong></div>
+        {['exact', 'brand', 'similar'].map((m) => <div key={m} className="stat"><small><span className={`match-dot m-${m}`} /> {t(`match.${m}`)}</small><strong>{a.byMatch?.[m] || 0}</strong></div>)}
         <div className="stat"><small>{t('admin.audit.missing')}</small><strong className={a.noImages.length ? 'danger' : ''}>{a.noImages.length}</strong></div>
-        <div className="stat"><small>{t('admin.audit.generated')}</small><strong>{a.generatedOnly.length}</strong></div>
         <div className="stat"><small>{t('admin.audit.unverified')}</small><strong>{a.unverified.length}</strong></div>
       </div>
-      {a.noImages.length > 0 && <div className="card"><h3>{t('admin.audit.missing')}</h3><table className="table"><tbody>{a.noImages.map((x, i) => <Row key={i} x={x} />)}</tbody></table></div>}
-      <div className="card"><h3>{t('admin.audit.generated')}</h3><p className="muted small">{t('admin.audit.generatedText')}</p>
-        <div className="table-wrap"><table className="table"><tbody>{a.generatedOnly.map((x, i) => <Row key={i} x={x} />)}</tbody></table></div>
+      <div className="card"><h3>{t('admin.audit.rules')}</h3>
+        <ul className="check-list">{['exact', 'brand', 'similar', 'rejected'].map((m) => <li key={m}><span className={`match-dot m-${m}`} /> <strong>{t(`match.${m}`)}</strong> — {t(`match.${m}.text`)}</li>)}</ul>
       </div>
+      {a.noImages.length > 0 && <div className="card"><h3>{t('admin.audit.missing')}</h3><table className="table"><tbody>{a.noImages.map((x, i) => <Row key={i} x={x} />)}</tbody></table></div>}
+      {a.needOfficial?.length > 0 && (
+        <div className="card"><h3>{t('admin.audit.needOfficial')}</h3><p className="muted small">{t('admin.audit.needOfficialText')}</p>
+          <div className="table-wrap"><table className="table"><tbody>{a.needOfficial.map((x, i) => (
+            <tr key={i}><td>{x.image && <img src={x.image} alt="" className="thumb" />}</td><td><Link to={`/admin/products/${x.productId}`}>{tr(x.name)}</Link></td><td>{x.brand}</td><td><ColorDot hex={x.hex} size="sm" /> {tr(x.color)}</td><td><span className={`match-badge static m-${x.match}`}>{t(`match.${x.match}`)}</span></td></tr>
+          ))}</tbody></table></div>
+        </div>
+      )}
+      {a.generatedOnly.length > 0 && <div className="card"><h3>{t('admin.audit.generated')}</h3><p className="muted small">{t('admin.audit.generatedText')}</p>
+        <div className="table-wrap"><table className="table"><tbody>{a.generatedOnly.map((x, i) => <Row key={i} x={x} />)}</tbody></table></div>
+      </div>}
     </>
   );
 }

@@ -12,6 +12,7 @@ import { freeTryOn, vtonSupports } from '../lib/vton.js';
 import AiProgress, { Compare } from '../components/AiProgress.jsx';
 import { useLiveAI, LiveLayer, LiveSettings, LiveButton, useGarmentDrop, DropPill, useAiLook, AiLookLayer } from '../components/LiveAI.jsx';
 import PhotoTryOn from './PhotoTryOn.jsx';
+import { LangMenu } from '../components/Layout.jsx';
 import { IconSpark, IconQr, IconBody, IconCamera, IconSwitch, IconBack, IconBag, IconDownload, IconCheck, IconSearch, IconClose, IconShield } from '../components/Icons.jsx';
 
 
@@ -327,6 +328,7 @@ export function MobileTryOn({ params }) {
       <div className="cam-top">
         <Link to={`/m/${params.token}`} className="cam-btn" aria-label={t('common.back')}><IconBack /></Link>
         <div className="cam-title">{custom ? <><small>NOIR FIT AI</small><span>{t('drop.custom')}</span></> : product && <><small>{product.brand.name}</small><span>{tr(product.name)}</span></>}</div>
+        <div className="cam-lang"><LangMenu /></div>
         <button className="cam-btn" onClick={() => (liveAI.live ? liveAI.flip(garmentNow()) : engine.current?.switchCamera().catch((e) => setCam({ error: e.code })))} aria-label={t('m.switchCam')}><IconSwitch /></button>
       </div>
       {!liveAI.live && !aiLook.look && <div className="cam-status">

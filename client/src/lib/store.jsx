@@ -6,6 +6,16 @@ import { LANGS, pick, money } from './format.js';
 const Ctx = createContext(null);
 export const useApp = () => useContext(Ctx);
 
+function pluralPick(forms, n, lang) {
+  const a = Math.abs(n);
+  if (lang === 'ru') {
+    const i = a % 10 === 1 && a % 100 !== 11 ? 0 : a % 10 >= 2 && a % 10 <= 4 && (a % 100 < 12 || a % 100 > 14) ? 1 : 2;
+    return forms[Math.min(i, forms.length - 1)];
+  }
+  if (lang === 'en') return forms[a === 1 ? 0 : Math.min(1, forms.length - 1)];
+  return forms[forms.length - 1]; // в кыргызском существительное после числа не меняется
+}
+
 function initialLang() {
   try {
     const s = localStorage.getItem('noir_lang');
@@ -28,9 +38,11 @@ export function AppProvider({ children }) {
   const dict = dictionaries[lang];
   const t = useCallback((key, vars) => {
     let s = dict[key] ?? dictionaries.ru[key] ?? key;
+    // формы множественного числа: «{n} товар|{n} товара|{n} товаров» (ru), «{n} item|{n} items» (en)
+    if (vars && vars.n !== undefined && s.includes('|')) s = pluralPick(s.split('|'), Number(vars.n), lang);
     if (vars) Object.entries(vars).forEach(([k, v]) => { s = s.split(`{${k}}`).join(String(v)); });
     return s;
-  }, [dict]);
+  }, [dict, lang]);
   const tr = useCallback((obj) => pick(obj, lang), [lang]);
   const fmt = useCallback((n) => money(n, lang), [lang]);
   const errText = useCallback((e) => {
