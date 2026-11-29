@@ -254,7 +254,7 @@ export function MobileTryOn({ params }) {
     if (!engine.current || !product || !color) return;
     const cut = (color.images || []).find((i) => i.kind === 'cutout');
     const official = !cut && (color.images || []).find((i) => i.kind === 'upload');
-    engine.current.setGarment(cut ? cut.url : official ? official.url : media(`/media/garment/${product.type}/${color.hex.slice(1)}.svg?view=flat`), product.type, color.hex, { productPhoto: !!(cut || official) }).catch(() => {});
+    engine.current.setGarment(cut ? cut.url : official ? official.url : media(`/media/garment/${product.type}/${color.hex.slice(1)}.svg?view=flat`), product.type, color.hex, { productPhoto: !!(cut || official), product }).catch(() => {});
   }, [product, color, cam.ok]);
   useEffect(() => { if (engine.current) { engine.current.showSkeleton = opts.skeleton; engine.current.showSilhouette = opts.silhouette; engine.current.fit = opts.fit; } }, [opts]);
 

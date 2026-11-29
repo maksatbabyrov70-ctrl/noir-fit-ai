@@ -46,7 +46,7 @@ export default function TryOnWidget({ product, color, onClose }) {
     if (!engine.current) return;
     const cut = (color.images || []).find((i) => i.kind === 'cutout');
     const official = !cut && (color.images || []).find((i) => i.kind === 'upload');
-    engine.current.setGarment(cut ? cut.url : official ? official.url : media(`/media/garment/${product.type}/${color.hex.slice(1)}.svg?view=flat`), product.type, color.hex, { productPhoto: !!(cut || official) }).catch(() => {});
+    engine.current.setGarment(cut ? cut.url : official ? official.url : media(`/media/garment/${product.type}/${color.hex.slice(1)}.svg?view=flat`), product.type, color.hex, { productPhoto: !!(cut || official), product }).catch(() => {});
   }, [product.id, color.id]);
 
   // «проявление»: когда фигура держится в кадре

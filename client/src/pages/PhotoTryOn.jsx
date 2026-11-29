@@ -50,7 +50,7 @@ export default function PhotoTryOn({ token, product: initial, more = [], onExit 
     if (!photo.own || manual) return;
     let off = false;
     setAuto({ status: 'working' });
-    fitOnPhoto(photo.src, { src: media(gs.src), type: product.type, hex: color.hex, productPhoto: gs.productPhoto })
+    fitOnPhoto(photo.src, { src: media(gs.src), type: product.type, hex: color.hex, productPhoto: gs.productPhoto, product })
       .then((r) => { if (!off) setAuto(r.ok ? { status: 'done', image: r.image } : { status: 'fail', code: r.code }); })
       .catch(() => { if (!off) setAuto({ status: 'fail', code: 'MODEL_FAILED' }); });
     return () => { off = true; };

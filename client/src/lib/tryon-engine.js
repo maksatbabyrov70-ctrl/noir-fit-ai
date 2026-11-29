@@ -187,8 +187,9 @@ export class TryOnEngine {
    * Загружает изделие и заранее растеризует его (быстрее, чем рисовать SVG каждый кадр).
    * src — силуэт товара или реальное фото без фона (PNG), hex — цвет варианта для «ткани».
    */
-  async setGarment(src, type, hex, { productPhoto = false } = {}) {
+  async setGarment(src, type, hex, { productPhoto = false, product = null } = {}) {
     this.group = GROUP[type] || 'top';
+    this.product = product;
     this.garmentType = type;
     const img = await loadImage(src);
     this.fabric = hex || '#777777';
@@ -404,25 +405,32 @@ export class TryOnEngine {
       const an = ANCHOR[grp];
       this.place(lctx, an.a, an.b, add(A, n, -raise), add(B, n, -raise), an.end, len, fitMode ? 2 : an.loose, fitMode ? 1 : 0.97);
     } else if (grp === 'shoes') {
-      let drawn = 0;
-      [[L.lHeel, L.lToe], [L.rHeel, L.rToe]].forEach(([h, t]) => {
-        if (!vis(h, t)) return;
+      // «по фигуре»: настоящие ступни из силуэта перекрашиваются в цвет модели — точная форма, перспектива и свет
+      const maskFresh = this.fit !== false && this.maskAt && performance.now() - this.maskAt < 400;
+      if (maskFresh) {
+        const drawn = this.drawShoesFit(P, g);
+        this.lastFitted = drawn > 0;
+        return drawn ? null : 'FEET';
+      }
+      // без силуэта: картинка кроссовка, подошвой на пол, дальняя нога рисуется первой
+      const feet = [[L.lHeel, L.lToe], [L.rHeel, L.rToe]].filter(([h, t]) => vis(h, t)).sort((a, b) => P[a[0]].y - P[b[0]].y);
+      feet.forEach(([h, t]) => {
         const H = P[h], T = P[t];
-        const len = d(H, T) * 1.6;
+        const len = d(H, T);
         const ang = Math.atan2(T.y - H.y, T.x - H.x);
         const flip = T.x < H.x;
         const ctx = this.ctx;
         ctx.save();
-        ctx.translate((H.x + T.x) / 2, (H.y + T.y) / 2);
+        ctx.translate((H.x + T.x) / 2, (H.y + T.y) / 2 + len * 0.12);
+        ctx.save(); ctx.fillStyle = 'rgba(0,0,0,.28)'; ctx.filter = `blur(${Math.max(3, len * 0.08)}px)`; ctx.beginPath(); ctx.ellipse(0, len * 0.32, len * 0.72, len * 0.13, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
         ctx.rotate(flip ? ang + Math.PI : ang);
         if (flip) ctx.scale(-1, 1);
-        const s = len / 326;
-        ctx.scale(s, s);
+        const sc = (len * 1.42) / 326;
+        ctx.scale(sc, sc);
         ctx.drawImage(this.garment, -207, -300, 400, 500);
         ctx.restore();
-        drawn++;
       });
-      return drawn ? null : 'FEET';
+      return feet.length ? null : 'FEET';
     } else if (grp === 'cap') {
       if (!vis(L.lEar, L.rEar)) return 'FACE';
       const A = P[L.lEar], B = P[L.rEar];
@@ -452,6 +460,102 @@ export class TryOnEngine {
     }
 
     return this.finishFit(fitMode, g, lctx, sctx, hint, 0.3);
+  }
+
+  /**
+   * Обувь «по фигуре»: зона стоп берётся из силуэта человека (ниже щиколоток),
+   * перекрашивается в цвет модели с сохранением света и складок, подошва — своим цветом.
+   */
+  drawShoesFit(P, g) {
+    const pr = this.product || {};
+    const slug = String(pr.slug || '');
+    const hiTop = /(^|-)hi($|-)|high/.test(slug);
+    const hex = this.fabric || '#222222';
+    const lum = (h) => { const n = parseInt(h.slice(1), 16); return (0.299 * (n >> 16 & 255) + 0.587 * (n >> 8 & 255) + 0.114 * (n & 255)) / 255; };
+    const upperL = lum(hex);
+    const darkSole = /air-force/.test(slug) && upperL < 0.4;
+    const soleHex = darkSole ? hex : '#f1eee6';
+    const feet = [[L.lAnk, L.lHeel, L.lToe, L.lKnee], [L.rAnk, L.rHeel, L.rToe, L.rKnee]].filter(([a, h, t]) => P[a].v > 0.35 && P[h].v > 0.3 && P[t].v > 0.3);
+    if (!feet.length) return 0;
+    const [lctx, sctx] = this.layers(g);
+    if (!this.regionC) this.regionC = document.createElement('canvas');
+    const rc = this.regionC;
+    if (rc.width !== g.w || rc.height !== g.h) { rc.width = g.w; rc.height = g.h; }
+    const rctx = rc.getContext('2d');
+    rctx.setTransform(1, 0, 0, 1, 0, 0); rctx.clearRect(0, 0, g.w, g.h);
+    rctx.globalCompositeOperation = 'source-over'; rctx.filter = 'none';
+    rctx.strokeStyle = '#fff'; rctx.fillStyle = '#fff'; rctx.lineCap = 'round';
+    const cap = (A, B, w) => { rctx.lineWidth = w; rctx.beginPath(); rctx.moveTo(A.x, A.y); rctx.lineTo(B.x, B.y); rctx.stroke(); };
+    const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+    const lerp = (a, b, k) => ({ x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k });
+    const soles = [];
+    feet.forEach(([a, h, t, k]) => {
+      const A = P[a], H = P[h], T = P[t], K = P[k];
+      const Lf = Math.max(Math.hypot(T.x - H.x, T.y - H.y), 10);
+      cap(H, T, Lf * 0.9);
+      // низкие кеды заканчиваются ниже щиколотки — брюки не трогаем
+      if (hiTop) { cap(A, mid(H, T), Lf * 0.6); if (K.v > 0.3) cap(A, lerp(A, K, 0.16), Lf * 0.55); } else cap(lerp(A, mid(H, T), 0.45), mid(H, T), Lf * 0.5);
+      // подошва: полоса у пола, со стороны, противоположной щиколотке
+      const ux = (T.x - H.x) / Lf, uy = (T.y - H.y) / Lf;
+      let nx = -uy, ny = ux;
+      const m = mid(H, T);
+      if ((A.x - m.x) * nx + (A.y - m.y) * ny > 0) { nx = -nx; ny = -ny; }
+      soles.push({ H, T, Lf, nx, ny, ux, uy });
+    });
+    // только то, что на самом деле нога/обувь человека
+    rctx.globalCompositeOperation = 'destination-in';
+    rctx.filter = 'blur(1.5px)';
+    this.drawVideoSpace(rctx, this.maskCanvas, g);
+    rctx.filter = 'none'; rctx.globalCompositeOperation = 'source-over';
+
+    // яркость своих ботинок (раз в 12 кадров) → во сколько раз осветлить/затемнить
+    this.shoeTick = (this.shoeTick || 0) + 1;
+    if (!this.shoeGain || this.shoeTick % 12 === 1) {
+      const sc = this.sampleC || (this.sampleC = document.createElement('canvas'));
+      sc.width = 48; sc.height = 48;
+      const x = sc.getContext('2d', { willReadFrequently: true });
+      x.clearRect(0, 0, 48, 48);
+      x.globalCompositeOperation = 'source-over';
+      x.save(); x.scale(48 / g.w, 48 / g.h); this.drawVideoSpace(x, this.video, g); x.restore();
+      x.globalCompositeOperation = 'destination-in'; x.drawImage(rc, 0, 0, 48, 48);
+      const px = x.getImageData(0, 0, 48, 48).data;
+      let sum = 0, wsum = 0;
+      for (let i = 0; i < px.length; i += 4) { const al = px[i + 3] / 255; if (al > 0.3) { sum += al * (0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2]) / 255; wsum += al; } }
+      const avg = wsum > 3 ? sum / wsum : 0.3;
+      const target = Math.max(0.08, upperL * 0.92);
+      this.shoeGain = Math.min(6, Math.max(0.12, target / Math.max(0.04, avg)));
+      // светлая модель на тёмной обуви: досветляем «экраном», чтобы складки и тени остались
+      const reached = Math.min(1, avg * this.shoeGain);
+      this.shoeLift = reached < target ? Math.min(0.9, (target - reached) / Math.max(0.05, 1 - reached)) : 0;
+    }
+    // верх: свет с кадра + цвет модели
+    lctx.setTransform(1, 0, 0, 1, 0, 0); lctx.clearRect(0, 0, g.w, g.h);
+    lctx.globalCompositeOperation = 'source-over'; lctx.globalAlpha = 1;
+    lctx.save(); lctx.filter = `grayscale(1) brightness(${this.shoeGain.toFixed(2)}) contrast(1.12)`; this.drawVideoSpace(lctx, this.video, g); lctx.restore();
+    if (this.shoeLift > 0) { lctx.save(); lctx.globalCompositeOperation = 'screen'; lctx.globalAlpha = this.shoeLift; lctx.fillStyle = '#ffffff'; lctx.fillRect(0, 0, g.w, g.h); lctx.restore(); }
+    lctx.save(); lctx.globalCompositeOperation = 'color'; lctx.fillStyle = hex; lctx.fillRect(0, 0, g.w, g.h); lctx.restore();
+    // подошва
+    if (soleHex !== hex) {
+      const path = new Path2D();
+      soles.forEach(({ H, T, Lf, nx, ny, ux, uy }) => {
+        const off = Lf * 0.17, th = Lf * 0.2;
+        const p = (P0, along, across) => ({ x: P0.x + ux * along + nx * across, y: P0.y + uy * along + ny * across });
+        const q = [p(H, -Lf * 0.3, off - th / 2), p(T, Lf * 0.25, off - th / 2), p(T, Lf * 0.25, off + th), p(H, -Lf * 0.3, off + th)];
+        q.forEach((pt, i) => (i ? path.lineTo(pt.x, pt.y) : path.moveTo(pt.x, pt.y))); path.closePath();
+      });
+      lctx.save();
+      lctx.clip(path);
+      lctx.globalAlpha = 0.92; lctx.fillStyle = soleHex; lctx.fillRect(0, 0, g.w, g.h);
+      // свет и тень пола только на подошве
+      lctx.globalAlpha = 0.25; lctx.globalCompositeOperation = 'multiply'; lctx.filter = 'grayscale(1) blur(2px) brightness(1.6)';
+      this.drawVideoSpace(lctx, this.video, g);
+      lctx.restore();
+    }
+    lctx.globalCompositeOperation = 'destination-in';
+    lctx.drawImage(rc, 0, 0);
+    lctx.globalCompositeOperation = 'source-over';
+    this.ctx.drawImage(this.layer, 0, 0);
+    return feet.length;
   }
 
   /**
@@ -600,7 +704,7 @@ export async function garmentPreview(src, type, productPhoto) {
  * затем вещь садится по плечам, рукавам и талии, обрезается по фигуре и получает свет с фото.
  * Возвращает { ok, image } или { ok: false, code } — тогда остаётся ручная посадка.
  */
-export async function fitOnPhoto(photoSrc, { src, type, hex, productPhoto }) {
+export async function fitOnPhoto(photoSrc, { src, type, hex, productPhoto, product = null }) {
   let landmarker;
   const test = window.__NOIR_TEST_LANDMARKER;
   try { landmarker = test || await loadMediaPipe('IMAGE'); } catch (e) { return { ok: false, code: e.code || 'MODEL_FAILED' }; }
@@ -615,7 +719,7 @@ export async function fitOnPhoto(photoSrc, { src, type, hex, productPhoto }) {
   engine.facing = 'environment';
   const g = { w, h, vw: w, vh: h, s: 1, dx: 0, dy: 0, mirror: false };
   engine.layout = () => g;
-  await engine.setGarment(src, type, hex, { productPhoto });
+  await engine.setGarment(src, type, hex, { productPhoto, product });
   let res;
   try { res = !test && typeof landmarker.detect === 'function' ? landmarker.detect(frame) : landmarker.detectForVideo(frame, performance.now()); } catch { return { ok: false, code: 'MODEL_FAILED' }; }
   const lm = res && res.landmarks && res.landmarks[0];
