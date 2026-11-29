@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useApp } from '../lib/store.jsx';
 import { Link, navigate, useLocation } from '../lib/router.jsx';
 import { get } from '../lib/api.js';
@@ -13,9 +13,12 @@ import { IconHeart, IconHeartFill, IconSpark, IconBag, IconQr, IconTruck, IconSh
 
 export function useProduct(slug) {
   const [state, setState] = useState({ loading: true });
+  const loaded = useRef(null);
   useEffect(() => {
+    // переход со старого адреса на канонический: товар уже загружен, повторно не грузим
+    if (loaded.current === slug) return;
     setState({ loading: true });
-    get(`/api/products/${encodeURIComponent(slug)}`).then((d) => setState({ ...d, loading: false })).catch((e) => setState({ error: e, loading: false }));
+    get(`/api/products/${encodeURIComponent(slug)}`).then((d) => { loaded.current = d.product.slug; setState({ ...d, loading: false }); }).catch((e) => setState({ error: e, loading: false }));
   }, [slug]);
   return state;
 }

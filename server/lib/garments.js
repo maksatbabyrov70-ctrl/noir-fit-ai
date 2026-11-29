@@ -213,17 +213,17 @@ function garmentSvg({ type, hex, view = 'front' }) {
   if (view === 'flat') return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 500"><defs>${defs}</defs>${garment}</svg>`;
   const dark = view === 'detail';
   const bg = dark
-    ? '<radialGradient id="bg" cx=".5" cy=".38" r=".85"><stop offset="0" stop-color="#3b3046"/><stop offset="1" stop-color="#1b1521"/></radialGradient>'
-    : '<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f8f6fa"/><stop offset=".78" stop-color="#eeeaf3"/><stop offset="1" stop-color="#e1dae9"/></linearGradient>';
+    ? '<radialGradient id="bg" cx=".5" cy=".38" r=".85"><stop offset="0" stop-color="#2b2c2f"/><stop offset="1" stop-color="#0b0b0c"/></radialGradient>'
+    : '<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f7f8"/><stop offset=".78" stop-color="#eef0f2"/><stop offset="1" stop-color="#e3e6e9"/></linearGradient>';
   const tf = dark ? 'translate(-70 -60) scale(1.35)' : '';
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 500"><defs>${defs}${bg}<filter id="sh" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="14" stdDeviation="14" flood-opacity="${dark ? 0.6 : 0.2}"/></filter></defs><rect width="400" height="500" fill="url(#bg)"/>${dark ? '' : '<ellipse cx="200" cy="476" rx="150" ry="10" fill="#231b2b" opacity=".1"/>'}<g filter="url(#sh)" transform="${tf}">${garment}</g></svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 500"><defs>${defs}${bg}<filter id="sh" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="14" stdDeviation="14" flood-opacity="${dark ? 0.6 : 0.2}"/></filter></defs><rect width="400" height="500" fill="url(#bg)"/>${dark ? '' : '<ellipse cx="200" cy="476" rx="150" ry="10" fill="#000" opacity=".08"/>'}<g filter="url(#sh)" transform="${tf}">${garment}</g></svg>`;
 }
 
 /** Нейтральная текстовая плашка бренда (не логотип). Официальный логотип загружается в админке. */
 function brandMarkSvg(name, accent = '#111111') {
   const safe = String(name).replace(/[<>&"]/g, '');
   const fs = safe.length > 10 ? 34 : safe.length > 6 ? 44 : 56;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200"><rect width="400" height="200" fill="#231b2b"/><rect x="12" y="12" width="376" height="176" fill="none" stroke="${accent}" stroke-opacity=".6"/><text x="200" y="114" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-weight="700" letter-spacing="6" font-size="${fs}" fill="#f3eff8">${safe.toUpperCase()}</text></svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200"><rect width="400" height="200" fill="#000"/><rect x="12" y="12" width="376" height="176" fill="none" stroke="${accent}" stroke-opacity=".6"/><text x="200" y="114" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-weight="700" letter-spacing="6" font-size="${fs}" fill="#fff">${safe.toUpperCase()}</text></svg>`;
 }
 
 module.exports = { TYPES, garmentSvg, brandMarkSvg, clampHex };

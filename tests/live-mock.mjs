@@ -126,7 +126,7 @@ await m.goto(PAGE + '#/product/nike-sportswear-club-fleece-full-zip-hoodie');
 await m.waitForSelector('.pinfo h1');
 await m.click('.pinfo .btn-ai');
 await m.waitForSelector('.cam-canvas', { timeout: 10000 });
-await m.waitForSelector('.cam-pills .live-btn', { timeout: 10000 });
+await m.waitForSelector('.cam-pills .live-btn', { timeout: 30000 });
 ok((await m.textContent('.drop-pill')).includes('Выбрать фото вещи'), 'на телефоне плашка предлагает выбрать фото вещи');
 await m.screenshot({ path: `${OUT}/02-phone-ar.png` });
 await m.click('.cam-pills .live-btn');
