@@ -959,3 +959,16 @@ h4 { font-size: 13px; text-transform: none; letter-spacing: 0; font-weight: 600;
 
 .vton-live { color: var(--ink) !important; font-weight: 500; }
 .cam-note { min-height: 1.2em; }
+
+/* AI-генерация: экран ожидания и результат */
+.ai-progress { position: absolute; inset: 0; z-index: 40; display: grid; place-items: center; overflow: hidden; background: #111; }
+.ai-progress-bg { position: absolute; inset: -20px; width: calc(100% + 40px); height: calc(100% + 40px); object-fit: cover; filter: blur(18px) saturate(1.1) brightness(.85); transform: scale(1.04); }
+.ai-progress-card { position: relative; display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: min(320px, 86%); padding: 22px 24px; border-radius: 16px; text-align: center; color: var(--ink); background: rgba(255, 255, 255, .82); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: 0 20px 50px -20px rgba(0, 0, 0, .5); }
+.ai-progress-card strong { font-size: 16px; font-weight: 600; line-height: 1.35; animation: fadeIn .4s ease; }
+.ai-progress-card span:last-child { font-size: 13px; color: var(--muted); }
+.ai-spinner { width: 34px; height: 34px; border-radius: 50%; border: 3px solid rgba(22, 23, 26, .12); border-top-color: var(--tape); animation: spin 1s linear infinite; }
+.photo-stage-wrap, .tow-body { position: relative; }
+.tow-side .tow-ai { color: var(--tape); }
+.tow-shot.is-ai { left: 10px; top: 10px; right: 10px; bottom: 40px; width: auto; z-index: 6; }
+.tow-shot.is-ai .compare { height: 100%; max-height: none; aspect-ratio: auto; }
+@media (prefers-reduced-motion: reduce) { .ai-spinner { animation-duration: 3s; } }

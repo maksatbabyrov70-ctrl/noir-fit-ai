@@ -4,6 +4,7 @@ import { Link, navigate } from '../lib/router.jsx';
 import { post, fileToDataUrl } from '../lib/api.js';
 import { media, isDemo } from '../lib/format.js';
 import { freeTryOn, vtonSupports } from '../lib/vton.js';
+import AiProgress, { Compare } from '../components/AiProgress.jsx';
 import { ColorSizePicker } from './Product.jsx';
 import { GROUP, loadImage, garmentSource, garmentPreview, fitOnPhoto, garmentForAi } from '../lib/tryon-engine.js';
 import { IconBack, IconCamera, IconDownload, IconBag, IconClose, IconImage, IconSpark } from '../components/Icons.jsx';
@@ -108,7 +109,7 @@ export default function PhotoTryOn({ token, product: initial, more = [], onExit 
     } catch (e) { toast(errText(e), 'error'); } finally { setBusy(false); }
   };
   // фотореалистичная генерация (FASHN AI) — только на сервере с ключом
-  const freeAi = !meta?.features?.ai && isDemo();
+  const freeAi = !meta?.features?.ai;
   const [aiStage, setAiStage] = useState(null);
   const genAi = async () => {
     if (freeAi && !vtonSupports(product)) { toast(t('vton.onlyTops'), 'error'); return; }
@@ -123,7 +124,7 @@ export default function PhotoTryOn({ token, product: initial, more = [], onExit 
         const r = await freeTryOn({ personSrc: photo.src, product, color, onStatus: setAiStage });
         let saved = {};
         if (!r.remote) { try { saved = await post(`/api/m/${token}/results`, { image: r.image, productId: product.id, colorId: color.id }); } catch { /* показываем и без сохранения */ } }
-        setResult({ ...saved, image: r.image, kind: 'ai' });
+        setResult({ ...saved, image: r.image, before: r.before, kind: 'ai' });
       }
     } catch (e) { toast(errText(e), 'error'); } finally { setBusy(false); setAiStage(null); }
   };
@@ -166,8 +167,8 @@ export default function PhotoTryOn({ token, product: initial, more = [], onExit 
             </label>
             {photo.own && <button className="link-muted small" onClick={() => setPhoto({ src: mannequin(), ratio: 1.5, own: false })}>{t('photo.mannequin')}</button>}
           </div>
-          {photo.own && <button className="btn btn-ai btn-block" onClick={genAi} disabled={(!meta?.features?.ai && !freeAi) || busy === 'ai'}><IconSpark size={18} /> {busy === 'ai' ? t('photo.aiGenerating') : t('photo.aiReal')}</button>}
-          {photo.own && !meta?.features?.ai && <p className={`muted small ${aiText ? 'vton-live' : ''}`}>{aiText || (freeAi ? t('vton.note') : t('photo.aiRealOff'))}</p>}
+          {photo.own && <button className="btn btn-ai btn-block" onClick={genAi} disabled={busy === 'ai'}><IconSpark size={18} /> {busy === 'ai' ? t('photo.aiGenerating') : t('photo.aiReal')}</button>}
+          {photo.own && !meta?.features?.ai && <p className={`muted small ${aiText ? 'vton-live' : ''}`}>{aiText || t('vton.note')}</p>}
           <div className={`photo-sliders ${showAuto ? 'is-off' : ''}`}>
             <label><span>{t('photo.size')}</span><input type="range" min="10" max="100" value={pos.w} onChange={(e) => setPos({ ...pos, w: Number(e.target.value) })} /></label>
             <label><span>{t('photo.rotate')}</span><input type="range" min="-30" max="30" value={pos.r} onChange={(e) => setPos({ ...pos, r: Number(e.target.value) })} /></label>
@@ -186,11 +187,12 @@ export default function PhotoTryOn({ token, product: initial, more = [], onExit 
           <p className="muted small">{t('photo.note')}</p>
         </div>
       </div>
+      {busy === 'ai' && freeAi && <AiProgress image={photo.src} stage={aiStage} />}
       {result && (
         <div className="cam-result">
           <div className="cam-result-inner">
             <div className="row-between"><span className="tag">{t('photo.mode')}</span><button className="cam-btn" onClick={() => setResult(null)} aria-label={t('common.close')}><IconClose /></button></div>
-            <img src={result.image} alt="" />
+            {result.before ? <Compare before={result.before} after={result.image} /> : <img src={result.image} alt="" />}
             <p className="small">{result.savedToAccount ? t('m.savedAccount') : user ? t('m.savedSession') : t('m.savedGuest')}</p>
             <div className="row-gap">
               {user && <Link className="btn btn-light" to="/account/tryons">{t('account.tryons')}</Link>}

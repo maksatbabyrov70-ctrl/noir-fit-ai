@@ -1,14 +1,15 @@
 /**
- * Бесплатная генеративная примерка без своего сервера: нейросеть IDM-VTON
- * (открытая модель, Hugging Face Space yisol/IDM-VTON, бесплатные GPU ZeroGPU).
- * Нейросеть сама «переодевает» человека на фото: складки, свет, посадка по фигуре.
- * Ограничения: фото уходит на сервер Hugging Face, генерация 30–90 секунд,
- * у бесплатного режима небольшой дневной лимит, Space иногда бывает занят.
+ * Бесплатная генеративная примерка без своего сервера: открытые нейросети на Hugging Face
+ * (бесплатные GPU ZeroGPU). Нейросеть сама «переодевает» человека на фото: складки, свет, посадка.
+ *   верх   → IDM-VTON, затем Leffa, затем CatVTON (если предыдущая недоступна)
+ *   низ    → Leffa (DressCode), затем CatVTON
+ *   платье → Leffa (DressCode), затем CatVTON
+ * Ограничения: фото уходит на сервер Hugging Face, 30–90 секунд, небольшой дневной лимит
+ * (он общий для всех бесплатных GPU, поэтому при исчерпании лимита другие модели не пробуем).
  */
 import { GROUP, loadImage, prepareProductPhoto } from './tryon-engine.js';
 import { media } from './format.js';
 
-const SPACE = 'yisol/IDM-VTON';
 const CLIENT_URLS = ['https://cdn.jsdelivr.net/npm/@gradio/client@1/+esm', 'https://esm.sh/@gradio/client@1'];
 let clientMod = null;
 
@@ -22,6 +23,7 @@ async function gradio() {
 }
 
 const toBlob = (canvas, type = 'image/jpeg', q = 0.92) => new Promise((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error('BLOB'))), type, q));
+const withTimeout = (p, ms, code) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(Object.assign(new Error(code), { code })), ms))]);
 
 /** Фото человека → 768×1024 (3:4), обрезка по центру без искажений */
 async function personBlob(src) {
@@ -50,54 +52,91 @@ async function garmentBlob(product, color) {
   return toBlob(c);
 }
 
+/** Пустой прозрачный слой (CatVTON ждёт слой маски; пустой → маска строится автоматически) */
+let blankLayer = null;
+async function blank() {
+  if (blankLayer) return blankLayer;
+  const c = document.createElement('canvas'); c.width = 768; c.height = 1024;
+  blankLayer = await toBlob(c, 'image/png');
+  return blankLayer;
+}
+
 const TYPE_EN = { tshirt: 'T-shirt', longsleeve: 'long sleeve top', shirt: 'shirt', hoodie: 'hoodie', jacket: 'jacket', puffer: 'puffer jacket', jeans: 'jeans', pants: 'trousers', shorts: 'shorts', dress: 'dress', skirt: 'skirt' };
 
-/** Поддерживает ли бесплатная модель этот тип вещи (IDM-VTON переодевает верх) */
-export const vtonSupports = (product) => ['top', 'dress'].includes(GROUP[product.type] || 'top');
+const MODELS = {
+  idm: {
+    space: 'yisol/IDM-VTON', name: 'IDM-VTON', api: '/tryon',
+    args: ({ f, person, garment, desc }) => [{ background: f(person), layers: [], composite: null }, f(garment), desc, true, false, 30, 42],
+  },
+  leffa: {
+    space: 'franciszzj/Leffa', name: 'Leffa', api: '/leffa_predict_vt',
+    args: ({ f, person, garment, grp }) => [f(person), f(garment), false, 30, 2.5, 42,
+      grp === 'top' ? 'viton_hd' : 'dress_code',
+      grp === 'top' ? 'upper_body' : grp === 'dress' ? 'dresses' : 'lower_body', false],
+  },
+  catvton: {
+    space: 'zhengchong/CatVTON', name: 'CatVTON', api: '/submit_function',
+    args: ({ f, person, garment, grp, layer }) => [{ background: f(person), layers: [f(layer)], composite: null }, f(garment),
+      grp === 'top' ? 'upper' : grp === 'dress' ? 'overall' : 'lower', 30, 2.5, 42, 'result only'],
+  },
+};
+const ORDER = { top: ['idm', 'leffa', 'catvton'], dress: ['leffa', 'catvton'], pants: ['leffa', 'catvton'], shorts: ['leffa', 'catvton'], skirt: ['leffa', 'catvton'] };
 
-/**
- * Запуск генерации. onStatus({ stage: 'connect'|'queue'|'generating', position, eta })
- * Возвращает { image, before } — image: data:URL (или ссылка на файл Space, если его нельзя скопировать).
- */
-export async function freeTryOn({ personSrc, product, color, onStatus = () => {}, timeoutMs = 240000 }) {
-  onStatus({ stage: 'connect' });
-  const [{ Client, handle_file }, person, garment] = await Promise.all([gradio(), personBlob(personSrc), garmentBlob(product, color)]);
-  let app;
-  try { app = await Client.connect(SPACE); } catch (e) { throw Object.assign(new Error('VTON_DOWN'), { code: 'VTON_DOWN', detail: String(e && e.message || e) }); }
-  const desc = `${(product.brand && product.brand.name) || ''} ${TYPE_EN[product.type] || 'garment'}`.trim();
-  const job = app.submit('/tryon', {
-    dict: { background: handle_file(person.blob), layers: [], composite: null },
-    garm_img: handle_file(garment),
-    garment_des: desc,
-    is_checked: true,
-    is_checked_crop: false,
-    denoise_steps: 30,
-    seed: 42,
-  });
+/** Умеют ли бесплатные нейросети эту вещь (обувь и аксессуары — нет) */
+export const vtonSupports = (product) => !!ORDER[GROUP[product.type] || 'top'];
+
+async function runModel(key, { Client, handle_file }, input, onStatus, timeoutMs) {
+  const m = MODELS[key];
+  onStatus({ stage: 'connect', model: m.name });
+  const app = await withTimeout(Client.connect(m.space), 30000, 'VTON_DOWN');
+  const job = app.submit(m.api, m.args({ ...input, f: handle_file }));
   const timer = setTimeout(() => { try { job.cancel(); } catch { /* */ } }, timeoutMs);
   let out = null, errMsg = '';
   try {
     for await (const msg of job) {
       if (msg.type === 'status') {
         if (msg.stage === 'error') { errMsg = msg.message || 'error'; break; }
-        if (msg.stage === 'pending') onStatus({ stage: 'queue', position: msg.position, eta: msg.eta });
-        else if (msg.stage === 'generating') onStatus({ stage: 'generating', eta: msg.eta });
+        if (msg.stage === 'pending') onStatus({ stage: 'queue', model: m.name, position: msg.position, eta: msg.eta });
+        else if (msg.stage === 'generating') onStatus({ stage: 'generating', model: m.name, eta: msg.eta });
       } else if (msg.type === 'data') { out = msg.data; break; }
     }
-  } catch (e) { errMsg = String(e && e.message || e); } finally { clearTimeout(timer); }
+  } catch (e) { errMsg = String((e && e.message) || e); } finally { clearTimeout(timer); }
   if (!out) {
-    const code = /quota|GPU|exceeded/i.test(errMsg) ? 'VTON_QUOTA' : errMsg ? 'VTON_FAILED' : 'VTON_TIMEOUT';
+    const code = /quota|GPU|exceeded|login/i.test(errMsg) ? 'VTON_QUOTA' : errMsg ? 'VTON_FAILED' : 'VTON_TIMEOUT';
     throw Object.assign(new Error(code), { code, detail: errMsg });
   }
   const file = out[0];
   const url = typeof file === 'string' ? file : file && (file.url || file.path);
   if (!url) throw Object.assign(new Error('VTON_FAILED'), { code: 'VTON_FAILED' });
+  return { url, model: m.name };
+}
+
+/**
+ * Запуск генерации. onStatus({ stage: 'connect'|'queue'|'generating', model, position, eta })
+ * Возвращает { image, before, model } — image: data:URL (или ссылка на файл Space, если его нельзя скопировать).
+ */
+export async function freeTryOn({ personSrc, product, color, onStatus = () => {}, timeoutMs = 180000 }) {
+  const grp = GROUP[product.type] || 'top';
+  const order = ORDER[grp];
+  if (!order) throw Object.assign(new Error('VTON_UNSUPPORTED'), { code: 'VTON_UNSUPPORTED' });
+  onStatus({ stage: 'connect' });
+  const [lib, person, garment, layer] = await Promise.all([gradio(), personBlob(personSrc), garmentBlob(product, color), blank()]);
+  const desc = `${(product.brand && product.brand.name) || ''} ${TYPE_EN[product.type] || 'garment'}`.trim();
+  const input = { person: person.blob, garment, layer, desc, grp };
+  let lastErr = null, res = null;
+  for (const key of order) {
+    try { res = await runModel(key, lib, input, onStatus, timeoutMs); break; } catch (e) {
+      lastErr = e;
+      if (e.code === 'VTON_QUOTA') break; // лимит бесплатных GPU общий — другие модели тоже откажут
+    }
+  }
+  if (!res) throw lastErr || Object.assign(new Error('VTON_DOWN'), { code: 'VTON_DOWN' });
   // копируем результат к себе (data:URL), чтобы его можно было сохранить в «Мои примерки»
   try {
-    const b = await (await fetch(url)).blob();
-    const image = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(b); });
-    return { image, before: person.preview, remote: false };
+    const b = await (await fetch(res.url)).blob();
+    const image = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(b); });
+    return { image, before: person.preview, model: res.model, remote: false };
   } catch {
-    return { image: url, before: person.preview, remote: true };
+    return { image: res.url, before: person.preview, model: res.model, remote: true };
   }
 }

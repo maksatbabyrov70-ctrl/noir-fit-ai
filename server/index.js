@@ -35,9 +35,10 @@ const SECURITY_HEADERS = {
   'Permissions-Policy': 'camera=(self), microphone=(), geolocation=()',
   'Content-Security-Policy': [
     "default-src 'self'",
-    "script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval'",
-    "connect-src 'self' https://cdn.jsdelivr.net https://storage.googleapis.com",
-    "img-src 'self' data: blob: https://images.pexels.com",
+    "script-src 'self' https://cdn.jsdelivr.net https://esm.sh 'wasm-unsafe-eval'",
+    // бесплатная AI-примерка: нейросети на Hugging Face Spaces (ZeroGPU)
+    "connect-src 'self' https://cdn.jsdelivr.net https://esm.sh https://storage.googleapis.com https://huggingface.co https://*.hf.space wss://*.hf.space",
+    "img-src 'self' data: blob: https://images.pexels.com https://*.hf.space",
     "style-src 'self' 'unsafe-inline'",
     "worker-src 'self' blob:",
     "media-src 'self' blob:",

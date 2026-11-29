@@ -5,7 +5,10 @@ import { post } from '../lib/api.js';
 import { media } from '../lib/format.js';
 import { TryOnEngine } from '../lib/tryon-engine.js';
 import { QrModal } from './QrModal.jsx';
-import { IconClose, IconMinus, IconHeart, IconHeartFill, IconDownload, IconQr, IconCamera, IconSwitch } from './Icons.jsx';
+import { IconClose, IconMinus, IconHeart, IconHeartFill, IconDownload, IconQr, IconCamera, IconSwitch, IconSpark } from './Icons.jsx';
+import { freeTryOn, vtonSupports } from '../lib/vton.js';
+import { garmentForAi } from '../lib/tryon-engine.js';
+import AiProgress, { Compare } from './AiProgress.jsx';
 
 /**
  * Плавающее окно виртуальной примерки поверх страницы товара (в стиле Try-On окна интернет-магазинов).
@@ -13,7 +16,7 @@ import { IconClose, IconMinus, IconHeart, IconHeartFill, IconDownload, IconQr, I
  * Окно перетаскивается, сворачивается и разворачивается; одежда меняется вместе с выбранным цветом.
  */
 export default function TryOnWidget({ product, color, onClose }) {
-  const { t, tr, toast, errText, favIds, toggleFav } = useApp();
+  const { t, tr, toast, errText, favIds, toggleFav, meta } = useApp();
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const veilRef = useRef(null);
@@ -27,6 +30,9 @@ export default function TryOnWidget({ product, color, onClose }) {
   const [mode, setMode] = useState('normal'); // normal | big | min
   const [pos, setPos] = useState(() => ({ x: Math.max(16, Math.round(window.innerWidth * 0.07)), y: 96 }));
   const [shot, setShot] = useState(null);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiStage, setAiStage] = useState(null);
+  const [aiShot, setAiShot] = useState(null);
   const [qr, setQr] = useState(false);
   const drag = useRef(null);
   const fav = favIds.has(product.id);
@@ -88,6 +94,28 @@ export default function TryOnWidget({ product, color, onClose }) {
     } catch (e) { toast(errText(e), 'error'); }
   };
 
+  // AI-фото: снимок с камеры → генеративная нейросеть переодевает (FASHN на сервере или бесплатные модели)
+  const genAi = async () => {
+    if (!engine.current || !cam.ok || aiBusy) return;
+    const serverAi = !!meta?.features?.ai;
+    if (!serverAi && !vtonSupports(product)) { toast(t('vton.onlyTops'), 'error'); return; }
+    setAiBusy(true);
+    try {
+      const personImage = engine.current.rawFrame();
+      setAiShot(personImage);
+      const s = sessionRef.current || (sessionRef.current = await post('/api/tryon/sessions', { productId: product.id, colorId: color.id }));
+      if (serverAi) {
+        const r = await post(`/api/m/${s.token}/ai`, { personImage, garmentImage: await garmentForAi(product, color), productId: product.id, colorId: color.id });
+        setShot({ ...r, before: personImage, kind: 'ai' });
+      } else {
+        const r = await freeTryOn({ personSrc: personImage, product, color, onStatus: setAiStage });
+        let saved = {};
+        if (!r.remote) { try { saved = await post(`/api/m/${s.token}/results`, { image: r.image, productId: product.id, colorId: color.id }); } catch { /* показываем и без сохранения */ } }
+        setShot({ ...saved, image: r.image, before: r.before, kind: 'ai' });
+      }
+    } catch (e) { toast(errText(e), 'error'); } finally { setAiBusy(false); setAiStage(null); setAiShot(null); }
+  };
+
   const mm = String(Math.floor(seconds / 60)), ss = String(seconds % 60).padStart(2, '0');
   const style = mode === 'big' ? {} : { left: pos.x, top: pos.y };
   const hint = cam.ok && !stat.model ? (stat.modelError ? t(`cam.${stat.modelError}`) : t('m.loadingModel')) : stat.hint && stat.hint !== 'NO_BODY' ? t(`hint.${stat.hint}`) : null;
@@ -128,6 +156,7 @@ export default function TryOnWidget({ product, color, onClose }) {
             <button onClick={() => setMode(mode === 'big' ? 'normal' : 'big')} aria-label={t('tow.expand')} title={t('tow.expand')}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><path d={mode === 'big' ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5' : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'} /></svg>
             </button>
+            <button onClick={genAi} className="tow-ai" aria-label={t('tow.ai')} title={t('tow.ai')} disabled={aiBusy || !cam.ok}><IconSpark size={18} /></button>
             <button onClick={save} aria-label={t('m.save')} title={t('m.save')}><IconDownload size={18} /></button>
             <button onClick={() => toggleFav(product.id)} aria-label={t('nav.favorites')} title={t('nav.favorites')}>{fav ? <IconHeartFill size={18} /> : <IconHeart size={18} />}</button>
             <button onClick={() => engine.current?.switchCamera().catch(() => {})} aria-label={t('m.switchCam')} title={t('m.switchCam')}><IconSwitch size={18} /></button>
@@ -135,9 +164,10 @@ export default function TryOnWidget({ product, color, onClose }) {
           </div>
           <span className="tow-mark">NOIR FIT AI</span>
           <div className="tow-foot"><span>{product.brand.name}</span> {tr(product.name)} · {tr(color.name)}</div>
+          {aiBusy && <AiProgress image={aiShot} stage={aiStage} />}
           {shot && (
-            <div className="tow-shot">
-              <img src={shot.image} alt="" />
+            <div className={`tow-shot ${shot.kind === 'ai' ? 'is-ai' : ''}`}>
+              {shot.before ? <Compare before={shot.before} after={shot.image} /> : <img src={shot.image} alt="" />}
               <button onClick={() => setShot(null)} aria-label={t('common.close')}><IconClose size={14} /></button>
             </div>
           )}

@@ -101,6 +101,21 @@ export function prepareProductPhoto(img, group = 'top') {
   return out;
 }
 
+/** Средний цвет непрозрачной части вещи (тон, в который перекрашиваем свою одежду под фото-вещью) */
+function averageTone(canvas) {
+  try {
+    const c = document.createElement('canvas'); c.width = 40; c.height = 50;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    x.drawImage(canvas, 0, 0, 40, 50);
+    const d = x.getImageData(0, 0, 40, 50).data;
+    let r = 0, gg = 0, b = 0, n = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200) { r += d[i]; gg += d[i + 1]; b += d[i + 2]; n++; }
+    if (!n) return null;
+    const h = (v) => Math.round(v / n).toString(16).padStart(2, '0');
+    return `#${h(r)}${h(gg)}${h(b)}`;
+  } catch { return null; }
+}
+
 export class CameraError extends Error { constructor(code) { super(code); this.code = code; } }
 
 const mpPromises = {};
@@ -222,7 +237,7 @@ export class TryOnEngine {
     this.garmentType = type;
     const img = await loadImage(src);
     this.fabric = hex || '#777777';
-    if (productPhoto) { this.garment = prepareProductPhoto(img, this.group); this.photoBox = this.garment.box; return; }
+    if (productPhoto) { this.garment = prepareProductPhoto(img, this.group); this.photoBox = this.garment.box; this.photoTone = averageTone(this.garment) || hex || '#333333'; return; }
     this.photoBox = null;
     const c = document.createElement('canvas');
     c.width = 800; c.height = 1000;
@@ -384,9 +399,17 @@ export class TryOnEngine {
       const long = ['longsleeve', 'shirt', 'hoodie', 'jacket', 'puffer'].includes(this.garmentType);
       const hem = { tshirt: 0.12, longsleeve: 0.12, shirt: 0.16, hoodie: 0.14, jacket: 0.24, puffer: 0.2 }[this.garmentType] ?? 0.14;
       // «по фигуре» с нейросетью одежды: перекрашиваем вашу настоящую одежду (и кожу рук/торса) в вещь
-      if (this.segFresh() && !this.photoBox) {
+      if (this.segFresh()) {
         const bottom = grp === 'dress' ? (vis(L.lKnee, L.rKnee) ? d(sh, mid(P[L.lKnee], P[L.rKnee])) * 1.1 : torso * 2.1) : torso * (1 + hem);
-        this.drawTopRecolor(P, g, { u, n, sw, sh, torso, long, bottom });
+        const sc = this.scaled(P, g);
+        const k = sc.k;
+        const geo = { u, n, sw: sw * k, sh: { x: sh.x * k, y: sh.y * k }, torso: torso * k, long, bottom: bottom * k };
+        if (this.photoBox && grp === 'top') {
+          // настоящее фото вещи: сначала ваша одежда перекрашивается в тон вещи (узор исчезает),
+          // затем поверх — сама вещь с фото (воротник, молния, ремень, карманы), обрезанная по фигуре
+          this.drawTopRecolor(sc.P, sc.g, geo, { tone: this.photoTone, details: false });
+          this.drawPhotoOverBody(sc.P, sc.g, { ...geo, A: { x: A.x * k, y: A.y * k }, B: { x: B.x * k, y: B.y * k }, hem });
+        } else this.drawTopRecolor(sc.P, sc.g, geo);
         this.lastFitted = true;
         return null;
       }
@@ -427,7 +450,9 @@ export class TryOnEngine {
       const ankles = vis(L.lAnk, L.rAnk);
       if (grp === 'pants' && !ankles) hint = 'FULL_BODY';
       if (this.segFresh() && !this.photoBox) {
-        this.drawPantsRecolor(P, g, { u, n, hw, hip, thigh, raise, grp });
+        const sc = this.scaled(P, g);
+        const k = sc.k;
+        this.drawPantsRecolor(sc.P, sc.g, { u, n, hw: hw * k, hip: { x: hip.x * k, y: hip.y * k }, thigh: thigh * k, raise: raise * k, grp });
         this.lastFitted = true;
         return hint;
       }
@@ -559,11 +584,12 @@ export class TryOnEngine {
    * Зона вещи (белым) → две области: ваша одежда в зоне и ваша кожа в зоне (без шеи и кистей).
    * Их перекрашиваем по отдельности: у кожи и ткани разная яркость.
    */
-  buildRegions(g, drawZone, cutSkin) {
+  buildRegions(g, drawZone, cutSkin, cutBoth = null) {
     const mk = (k) => { const c = this[k] || (this[k] = document.createElement('canvas')); if (c.width !== g.w || c.height !== g.h) { c.width = g.w; c.height = g.h; } const x = c.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = 'source-over'; x.filter = 'none'; x.globalAlpha = 1; x.clearRect(0, 0, g.w, g.h); return [c, x]; };
     const [zc, z] = mk('zoneC');
     z.fillStyle = '#fff'; z.strokeStyle = '#fff'; z.lineCap = 'round'; z.lineJoin = 'round';
     drawZone(z);
+    if (cutBoth) { z.globalCompositeOperation = 'destination-out'; cutBoth(z); z.globalCompositeOperation = 'source-over'; }
     const part = (key, maskC, cut) => {
       const [c, x] = mk(key);
       x.drawImage(zc, 0, 0);
@@ -583,6 +609,15 @@ export class TryOnEngine {
   /** Перекраска области (одежда или кожа) в цвет вещи + детали поверх всей вещи */
   paintRegions(g, hex, { rcC, rcS, rcU }, key, details) {
     let light = 0.5;
+    // карта объёма по общему силуэту вещи (одежда + кожа под ней)
+    const rim = this.rimC || (this.rimC = document.createElement('canvas'));
+    if (rim.width !== g.w || rim.height !== g.h) { rim.width = g.w; rim.height = g.h; }
+    const r = rim.getContext('2d');
+    r.setTransform(1, 0, 0, 1, 0, 0); r.globalCompositeOperation = 'source-over'; r.globalAlpha = 1; r.filter = 'none';
+    r.fillStyle = '#7a7a7a'; r.fillRect(0, 0, g.w, g.h);
+    r.globalAlpha = 0.62; r.filter = `blur(${Math.max(4, Math.round(g.w / 28))}px) brightness(10)`;
+    r.drawImage(rcU, 0, 0);
+    r.filter = 'none'; r.globalAlpha = 1;
     for (const [rc, k] of [[rcC, key + 'C'], [rcS, key + 'S']]) {
       const r = this.tintLayer(g, hex, rc, k);
       light = r.light;
@@ -616,17 +651,24 @@ export class TryOnEngine {
       for (let i = 0; i < px.length; i += 4) { const a = px[i + 3] / 255; if (a > 0.3) { sum += a * (0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2]) / 255; ws += a; } }
       const avg = ws > 3 ? sum / ws : 0.35;
       const target = Math.max(0.06, L0 * 0.95);
-      st.gain = Math.min(6, Math.max(0.1, target / Math.max(0.04, avg)));
-      const reached = Math.min(1, avg * st.gain);
+      const avgC = 0.5 + (avg - 0.5) * 0.55; // после сжатия контраста (см. ниже)
+      st.gain = Math.min(6, Math.max(0.1, target / Math.max(0.04, avgC)));
+      const reached = Math.min(1, avgC * st.gain);
       st.lift = reached < target ? Math.min(0.9, (target - reached) / Math.max(0.05, 1 - reached)) : 0;
       st.hex = hex;
     }
     const [lctx] = this.layers(g);
     lctx.setTransform(1, 0, 0, 1, 0, 0); lctx.globalCompositeOperation = 'source-over'; lctx.globalAlpha = 1; lctx.filter = 'none';
     lctx.clearRect(0, 0, g.w, g.h);
-    lctx.save(); lctx.filter = `grayscale(1) brightness(${st.gain.toFixed(2)}) contrast(1.1)`; this.drawVideoSpace(lctx, this.video, g); lctx.restore();
+    // свет: сильно размытый кадр (крупные тени и объём) + немного деталей (складки);
+    // так узор вашей одежды (полоски, облака, надписи) почти не проступает сквозь новую вещь
+    const big = Math.max(8, Math.round(g.w / 14)), small = Math.max(1, Math.round(g.w / 500));
+    lctx.save(); lctx.filter = `grayscale(1) blur(${big}px) contrast(0.55) brightness(${st.gain.toFixed(2)})`; this.drawVideoSpace(lctx, this.video, g); lctx.restore();
+    lctx.save(); lctx.globalAlpha = key.endsWith('S') ? 0.08 : 0.13; lctx.filter = `grayscale(1) blur(${small}px) contrast(0.55) brightness(${st.gain.toFixed(2)})`; this.drawVideoSpace(lctx, this.video, g); lctx.restore();
     if (st.lift > 0) { lctx.save(); lctx.globalCompositeOperation = 'screen'; lctx.globalAlpha = st.lift; lctx.fillStyle = '#fff'; lctx.fillRect(0, 0, g.w, g.h); lctx.restore(); }
     lctx.save(); lctx.globalCompositeOperation = 'color'; lctx.fillStyle = hex; lctx.fillRect(0, 0, g.w, g.h); lctx.restore();
+    // объём ткани: к краям силуэта вещь мягко темнеет, как настоящая
+    if (this.rimC) { lctx.save(); lctx.globalCompositeOperation = 'multiply'; lctx.drawImage(this.rimC, 0, 0); lctx.restore(); }
     return { lctx, light: L0 };
   }
 
@@ -635,15 +677,40 @@ export class TryOnEngine {
     lctx.globalCompositeOperation = 'destination-in';
     lctx.drawImage(rc, 0, 0);
     lctx.restore();
-    this.ctx.drawImage(this.layer, 0, 0);
+    const o = this.outSize;
+    if (o && (o.w !== this.layer.width || o.h !== this.layer.height)) this.ctx.drawImage(this.layer, 0, 0, o.w, o.h);
+    else this.ctx.drawImage(this.layer, 0, 0);
+  }
+
+  /** Перекраска считается в уменьшенном размере (на телефоне в 4 раза меньше пикселей) и растягивается на экран */
+  scaled(P, g) {
+    const px = g.w * g.h;
+    const k = this.fullRes ? 1 : px > 900000 ? 0.5 : px > 450000 ? 0.7 : 1;
+    this.outSize = { w: g.w, h: g.h };
+    if (k === 1) return { k, P, g };
+    const gs = { ...g, w: Math.round(g.w * k), h: Math.round(g.h * k), dx: g.dx * k, dy: g.dy * k, s: g.s * k };
+    return { k, g: gs, P: P.map((p) => ({ x: p.x * k, y: p.y * k, v: p.v })) };
   }
 
   /** Верх (футболка, худи, куртка, платье): форма — ваша настоящая одежда, цвет и детали — модели */
-  drawTopRecolor(P, g, { u, n, sw, sh, torso, long, bottom }) {
+  drawTopRecolor(P, g, { u, n, sw, sh, torso, long, bottom }, { tone = null, details = true } = {}) {
     const Q = (p, du, dn) => ({ x: p.x + u.x * du + n.x * dn, y: p.y + u.y * du + n.y * dn });
     const lerp = (p, q, k) => ({ x: p.x + (q.x - p.x) * k, y: p.y + (q.y - p.y) * k });
     const add = (p, v, k) => ({ x: p.x + v.x * k, y: p.y + v.y * k });
     const arms = [[L.lSh, 13, 15, 19], [L.rSh, 14, 16, 20]].sort((a, b) => P[a[0]].x - P[b[0]].x);
+    // у футболки рукав заканчивается на середине плеча: предплечья (кожа или ваши длинные рукава) не трогаем
+    const cutForearms = long ? null : (r) => {
+      r.lineCap = 'round';
+      arms.forEach(([si, ei, wi], side) => {
+        if (P[si].v < 0.45) return;
+        const S = P[si];
+        const seen = P[ei].v >= 0.45;
+        const E = seen ? P[ei] : add(add(S, n, sw * 0.8), u, (side === 0 ? -1 : 1) * sw * 0.06);
+        const W = seen && P[wi].v > 0.4 ? P[wi] : add(E, { x: E.x - S.x, y: E.y - S.y }, 0.9);
+        const a0 = lerp(S, E, 0.7), w1 = lerp(E, W, 1.15);
+        r.lineWidth = sw * 0.36; r.beginPath(); r.moveTo(a0.x, a0.y); r.lineTo(E.x, E.y); r.lineTo(w1.x, w1.y); r.stroke();
+      });
+    };
     const regions = this.buildRegions(g, (r) => {
       const poly = [Q(sh, -sw * 0.95, -sw * 0.3), Q(sh, sw * 0.95, -sw * 0.3), Q(sh, sw * 0.95, bottom), Q(sh, -sw * 0.95, bottom)];
       r.beginPath(); poly.forEach((p, i) => (i ? r.lineTo(p.x, p.y) : r.moveTo(p.x, p.y))); r.closePath(); r.fill();
@@ -667,8 +734,9 @@ export class TryOnEngine {
         const c = lerp(W, F, 0.55);
         r.beginPath(); r.arc(c.x, c.y, sw * 0.2, 0, Math.PI * 2); r.fill();
       });
-    });
-    this.paintRegions(g, this.fabric || '#777777', regions, 'top', (lctx, light) => this.drawTopDetails(lctx, Q, { sh, sw, torso, bottom, light }));
+    }, cutForearms);
+    this.lastTopRegions = regions;
+    this.paintRegions(g, tone || this.fabric || '#777777', regions, 'top', details ? (lctx, light) => this.drawTopDetails(lctx, Q, { sh, sw, torso, bottom, light }) : null);
   }
 
   /** Детали, по которым узнаётся модель: молния, шнурки и карман худи, стёжка пуховика, пуговицы рубашки */
@@ -737,6 +805,37 @@ export class TryOnEngine {
       lctx.beginPath(); lctx.moveTo(w1.x, w1.y); lctx.lineTo(w2.x, w2.y); lctx.stroke();
       lctx.restore();
     });
+  }
+
+  /** Фото вещи поверх перекрашенной одежды: корпус и рукава по телу, обрезка по силуэту, мягкий свет */
+  drawPhotoOverBody(P, g, { A, B, u, n, sw, torso, hem, long }) {
+    const [lctx, sctx] = this.layers(g);
+    lctx.setTransform(1, 0, 0, 1, 0, 0); lctx.globalCompositeOperation = 'source-over'; lctx.globalAlpha = 1; lctx.filter = 'none';
+    lctx.clearRect(0, 0, g.w, g.h);
+    this.drawPhotoTop(lctx, P, { A, B, u, n, sw, torso, hem, long });
+    // только на человеке: силуэт из нейросети фигуры
+    lctx.save(); lctx.globalCompositeOperation = 'destination-in'; lctx.filter = 'blur(1px)';
+    this.drawVideoSpace(lctx, this.maskAt ? this.maskCanvas : this.unionMask(g), g);
+    lctx.restore();
+    // мягкий свет с кадра (сильно размытый — без узора старой одежды)
+    sctx.setTransform(1, 0, 0, 1, 0, 0); sctx.globalCompositeOperation = 'source-over'; sctx.globalAlpha = 1; sctx.filter = 'none';
+    sctx.clearRect(0, 0, g.w, g.h);
+    sctx.drawImage(this.layer, 0, 0);
+    sctx.save(); sctx.globalCompositeOperation = 'multiply'; sctx.globalAlpha = 0.22;
+    sctx.filter = `grayscale(1) blur(${Math.max(5, Math.round(g.w / 40))}px) brightness(1.35)`;
+    this.drawVideoSpace(sctx, this.video, g); sctx.restore();
+    sctx.save(); sctx.globalCompositeOperation = 'destination-in'; sctx.drawImage(this.layer, 0, 0); sctx.restore();
+    const o = this.outSize;
+    if (o && (o.w !== g.w || o.h !== g.h)) this.ctx.drawImage(this.shadeC, 0, 0, o.w, o.h); else this.ctx.drawImage(this.shadeC, 0, 0);
+  }
+
+  unionMask(g) {
+    const c = this.unionMaskC || (this.unionMaskC = document.createElement('canvas'));
+    const w = this.clothesC ? this.clothesC.width : 1, h = this.clothesC ? this.clothesC.height : 1;
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    const x = c.getContext('2d'); x.clearRect(0, 0, w, h);
+    if (this.clothesC) { x.drawImage(this.clothesC, 0, 0); x.drawImage(this.skinC, 0, 0); }
+    return c;
   }
 
   /**
@@ -1005,7 +1104,8 @@ export async function fitOnPhoto(photoSrc, { src, type, hex, productPhoto, produ
   try { mask && mask.close && mask.close(); } catch { /* old API */ }
   if (!lm) return { ok: false, code: 'NO_BODY' };
   // где на фото одежда и кожа — тогда вещь «перекрашивает» вашу настоящую одежду
-  if (GROUP[type] !== 'shoes' && !productPhoto) {
+  engine.fullRes = true; // фото считаем в полном качестве
+  if (GROUP[type] !== 'shoes') {
     try { engine.segmenter = await loadSegmenter('IMAGE'); engine.runSeg(frame, true); } catch { /* без неё — обычная посадка */ }
   }
   const P = lm.map((p) => engine.toScreen(p, g));

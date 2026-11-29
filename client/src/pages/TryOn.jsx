@@ -9,23 +9,10 @@ import { TryOnEngine, garmentForAi, GROUP } from '../lib/tryon-engine.js';
 import { media, isDemo } from '../lib/format.js';
 import { startTryOnHere } from '../lib/tryon-start.js';
 import { freeTryOn, vtonSupports } from '../lib/vton.js';
+import AiProgress, { Compare } from '../components/AiProgress.jsx';
 import PhotoTryOn from './PhotoTryOn.jsx';
 import { IconSpark, IconQr, IconBody, IconCamera, IconSwitch, IconBack, IconBag, IconDownload, IconCheck, IconSearch, IconClose, IconShield } from '../components/Icons.jsx';
 
-/** Сравнение «до / после» для AI-примерки */
-function Compare({ before, after }) {
-  const { t } = useApp();
-  const [k, setK] = useState(50);
-  return (
-    <div className="compare">
-      <img src={after} alt="" />
-      <div className="compare-before" style={{ clipPath: `inset(0 ${100 - k}% 0 0)` }}><img src={before} alt="" /></div>
-      <span className="compare-line" style={{ left: `${k}%` }} />
-      <span className="compare-lbl l">{t('m.before')}</span><span className="compare-lbl r">{t('m.after')}</span>
-      <input type="range" min="0" max="100" value={k} onChange={(e) => setK(Number(e.target.value))} aria-label={t('m.before')} />
-    </div>
-  );
-}
 
 /* ---------- Компьютер: страница примерочной ---------- */
 export function TryOnLanding({ params }) {
@@ -220,7 +207,7 @@ export function MobileTryOn({ params }) {
   const [busy, setBusy] = useState(null);
   const [result, setResult] = useState(null);
   const [aiStage, setAiStage] = useState(null);
-  const freeAi = isDemo();
+  const [aiShot, setAiShot] = useState(null);
   const [opts, setOpts] = useState({ skeleton: false, silhouette: false, fit: true });
   const [photoMode, setPhotoMode] = useState(false);
 
@@ -292,12 +279,14 @@ export function MobileTryOn({ params }) {
         setResult({ ...r, before: personImage });
       } else {
         // бесплатная генеративная примерка (IDM-VTON на Hugging Face)
-        const r = await freeTryOn({ personSrc: engine.current.rawFrame(), product, color, onStatus: setAiStage });
+        const personSrc = engine.current.rawFrame();
+        setAiShot(personSrc);
+        const r = await freeTryOn({ personSrc, product, color, onStatus: setAiStage });
         let saved = {};
         if (!r.remote) { try { saved = await post(`/api/m/${params.token}/results`, { image: r.image, productId: product.id, colorId: color.id }); } catch { /* показываем и без сохранения */ } }
         setResult({ ...saved, image: r.image, before: r.before, kind: 'ai' });
       }
-    } catch (e) { toast(errText(e), 'error'); } finally { setBusy(null); setAiStage(null); }
+    } catch (e) { toast(errText(e), 'error'); } finally { setBusy(null); setAiStage(null); setAiShot(null); }
   };
   const aiText = aiStage ? (aiStage.stage === 'queue' ? t('vton.queue', { n: aiStage.position ?? '…' }) : aiStage.stage === 'generating' ? t('vton.generating') : t('vton.connect')) : null;
   const buy = async () => {
@@ -368,14 +357,15 @@ export function MobileTryOn({ params }) {
         )}
         <div className="cam-actions">
           <button className="cam-action" onClick={save} disabled={!cam.ok || !!busy}><IconDownload /><span>{busy === 'save' ? '…' : t('m.save')}</span></button>
-          <button className="cam-action ai" onClick={ai} disabled={!cam.ok || !!busy || (!st.ai && !freeAi)} title={!st.ai && !freeAi ? t('tryon.aiOff') : ''}>
+          <button className="cam-action ai" onClick={ai} disabled={!cam.ok || !!busy}>
             <IconSpark /><span>{busy === 'ai' ? t('m.aiWorking') : t('m.aiTry')}</span>
           </button>
           <button className="cam-action buy" onClick={buy} disabled={!!busy}><IconBag /><span>{t('m.buy')}</span></button>
         </div>
-        {!st.ai && <p className="cam-note">{aiText || (freeAi ? t('vton.note') : t('m.aiOffNote'))}</p>}
+        {!st.ai && <p className="cam-note">{aiText || t('vton.note')}</p>}
       </div>
 
+      {busy === 'ai' && !st.ai && <AiProgress image={aiShot} stage={aiStage} />}
       {result && (
         <div className="cam-result">
           <div className="cam-result-inner">

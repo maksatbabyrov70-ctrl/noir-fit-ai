@@ -191,7 +191,7 @@ await m.waitForSelector('.cam-result img', { timeout: 8000 });
 ok(true, 'кадр примерки сохранён');
 await m.screenshot({ path: `${OUT}/07-phone-camera.png` });
 await m.click('.cam-result .cam-btn');
-ok(await m.locator('.cam-action.ai').isDisabled(), 'AI-кнопка отключена без ключа FASHN (честно)');
+ok(await m.locator('.cam-action.ai').isEnabled() && (await m.textContent('.cam-note')).includes('Hugging Face'), 'без ключа FASHN включается бесплатная AI-примерка (с честным предупреждением)');
 await d.waitForSelector('.qr-results img', { timeout: 6000 });
 ok(true, 'результат примерки появился на компьютере');
 
