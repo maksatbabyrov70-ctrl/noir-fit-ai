@@ -100,10 +100,11 @@ export function prepareProductPhoto(img, group = 'top') {
 
 export class CameraError extends Error { constructor(code) { super(code); this.code = code; } }
 
-let mpPromise = null;
-async function loadMediaPipe() {
-  if (mpPromise) return mpPromise;
-  mpPromise = (async () => {
+const mpPromises = {};
+/** mode: 'VIDEO' — живая камера (следит за человеком между кадрами), 'IMAGE' — отдельное фото */
+async function loadMediaPipe(mode = 'VIDEO') {
+  if (mpPromises[mode]) return mpPromises[mode];
+  mpPromises[mode] = (async () => {
     let lastErr;
     for (const v of MP_VERSIONS) {
       const base = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${v}`;
@@ -115,17 +116,17 @@ async function loadMediaPipe() {
           try {
             return await mod.PoseLandmarker.createFromOptions(fileset, {
               baseOptions: { modelAssetPath: MODEL_URL, delegate },
-              runningMode: 'VIDEO', numPoses: 1, outputSegmentationMasks: true,
+              runningMode: mode, numPoses: 1, outputSegmentationMasks: true,
               minPoseDetectionConfidence: 0.5, minTrackingConfidence: 0.5,
             });
           } catch (e) { lastErr = e; }
         }
       } catch (e) { lastErr = e; }
     }
-    mpPromise = null;
+    mpPromises[mode] = null;
     throw new CameraError(lastErr && /fetch|network|import/i.test(String(lastErr)) ? 'MODEL_NETWORK' : 'MODEL_FAILED');
   })();
-  return mpPromise;
+  return mpPromises[mode];
 }
 
 export function loadImage(src) {
@@ -367,13 +368,13 @@ export class TryOnEngine {
       }
       if (this.photoBox && grp === 'top') {
         this.drawPhotoTop(lctx, P, { A, B, u, n, sw, torso, hem, long, fitMode });
-        return this.finishFit(fitMode, g, lctx, sctx, hint, 0.28);
+        return this.finishFit(fitMode, g, lctx, sctx, hint, 0.2);
       }
       const an = ANCHOR[grp];
       let len = torso * (grp === 'top' ? 1 + hem : an.len);
       if (grp === 'dress') len = vis(L.lKnee, L.rKnee) ? d(sh, mid(P[L.lKnee], P[L.rKnee])) * 1.12 : torso * 2.1;
       const lift = sw * 0.08;
-      this.place(lctx, an.a, an.b, add(A, n, -lift), add(B, n, -lift), an.end, len + lift, fitMode ? 1.3 : an.loose, fitMode ? 0.92 : 0.97);
+      this.place(lctx, an.a, an.b, add(A, n, -lift), add(B, n, -lift), an.end, len + lift, fitMode ? 1.3 : an.loose, fitMode ? 1 : 0.97);
     } else if (grp === 'pants' || grp === 'shorts' || grp === 'skirt') {
       if (!vis(L.lHip, L.rHip)) return 'STEP_BACK';
       let A = P[L.lHip], B = P[L.rHip];
@@ -401,7 +402,7 @@ export class TryOnEngine {
       else if (grp === 'shorts') len = thigh * 0.8 + raise;
       else len = thigh * 1.15 + raise;
       const an = ANCHOR[grp];
-      this.place(lctx, an.a, an.b, add(A, n, -raise), add(B, n, -raise), an.end, len, fitMode ? 2 : an.loose, fitMode ? 0.9 : 0.97);
+      this.place(lctx, an.a, an.b, add(A, n, -raise), add(B, n, -raise), an.end, len, fitMode ? 2 : an.loose, fitMode ? 1 : 0.97);
     } else if (grp === 'shoes') {
       let drawn = 0;
       [[L.lHeel, L.lToe], [L.rHeel, L.rToe]].forEach(([h, t]) => {
@@ -450,7 +451,7 @@ export class TryOnEngine {
       return null;
     }
 
-    return this.finishFit(fitMode, g, lctx, sctx, hint, 0.5);
+    return this.finishFit(fitMode, g, lctx, sctx, hint, 0.3);
   }
 
   /**
@@ -534,7 +535,8 @@ export class TryOnEngine {
       sctx.save();
       sctx.globalCompositeOperation = 'multiply';
       sctx.globalAlpha = shade;
-      sctx.filter = 'grayscale(1) contrast(1.35) brightness(1.3)';
+      // крупные складки и свет с кадра, без мелких деталей кожи (размытие)
+      sctx.filter = `grayscale(1) blur(${Math.max(3, Math.round(g.w / 160))}px) contrast(1.25) brightness(1.3)`;
       this.drawVideoSpace(sctx, this.video, g);
       sctx.restore();
       sctx.save();
@@ -600,7 +602,8 @@ export async function garmentPreview(src, type, productPhoto) {
  */
 export async function fitOnPhoto(photoSrc, { src, type, hex, productPhoto }) {
   let landmarker;
-  try { landmarker = window.__NOIR_TEST_LANDMARKER || await loadMediaPipe(); } catch (e) { return { ok: false, code: e.code || 'MODEL_FAILED' }; }
+  const test = window.__NOIR_TEST_LANDMARKER;
+  try { landmarker = test || await loadMediaPipe('IMAGE'); } catch (e) { return { ok: false, code: e.code || 'MODEL_FAILED' }; }
   const img = await loadImage(photoSrc);
   const k = Math.min(1, 1280 / Math.max(img.naturalWidth, img.naturalHeight));
   const w = Math.round(img.naturalWidth * k), h = Math.round(img.naturalHeight * k);
@@ -614,7 +617,7 @@ export async function fitOnPhoto(photoSrc, { src, type, hex, productPhoto }) {
   engine.layout = () => g;
   await engine.setGarment(src, type, hex, { productPhoto });
   let res;
-  try { res = landmarker.detectForVideo(frame, (fitOnPhoto.ts = Math.max((fitOnPhoto.ts || 0) + 1, performance.now()))); } catch { return { ok: false, code: 'MODEL_FAILED' }; }
+  try { res = !test && typeof landmarker.detect === 'function' ? landmarker.detect(frame) : landmarker.detectForVideo(frame, performance.now()); } catch { return { ok: false, code: 'MODEL_FAILED' }; }
   const lm = res && res.landmarks && res.landmarks[0];
   const mask = res && res.segmentationMasks && res.segmentationMasks[0];
   if (lm && mask) engine.updateMask(mask);

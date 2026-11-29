@@ -2,7 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useApp } from '../lib/store.jsx';
 import { Link, navigate } from '../lib/router.jsx';
 import { post, fileToDataUrl } from '../lib/api.js';
-import { media } from '../lib/format.js';
+import { media, isDemo } from '../lib/format.js';
+import { freeTryOn, vtonSupports } from '../lib/vton.js';
 import { ColorSizePicker } from './Product.jsx';
 import { GROUP, loadImage, garmentSource, garmentPreview, fitOnPhoto, garmentForAi } from '../lib/tryon-engine.js';
 import { IconBack, IconCamera, IconDownload, IconBag, IconClose, IconImage, IconSpark } from '../components/Icons.jsx';
@@ -107,14 +108,26 @@ export default function PhotoTryOn({ token, product: initial, more = [], onExit 
     } catch (e) { toast(errText(e), 'error'); } finally { setBusy(false); }
   };
   // фотореалистичная генерация (FASHN AI) — только на сервере с ключом
+  const freeAi = !meta?.features?.ai && isDemo();
+  const [aiStage, setAiStage] = useState(null);
   const genAi = async () => {
+    if (freeAi && !vtonSupports(product)) { toast(t('vton.onlyTops'), 'error'); return; }
     setBusy('ai');
     try {
-      const personImage = photo.src, garmentImage = await garmentForAi(product, color);
-      const r = await post(`/api/m/${token}/ai`, { personImage, garmentImage, productId: product.id, colorId: color.id });
-      setResult(r);
-    } catch (e) { toast(errText(e), 'error'); } finally { setBusy(false); }
+      if (!freeAi) {
+        const personImage = photo.src, garmentImage = await garmentForAi(product, color);
+        const r = await post(`/api/m/${token}/ai`, { personImage, garmentImage, productId: product.id, colorId: color.id });
+        setResult(r);
+      } else {
+        // бесплатная генеративная примерка (IDM-VTON на Hugging Face)
+        const r = await freeTryOn({ personSrc: photo.src, product, color, onStatus: setAiStage });
+        let saved = {};
+        if (!r.remote) { try { saved = await post(`/api/m/${token}/results`, { image: r.image, productId: product.id, colorId: color.id }); } catch { /* показываем и без сохранения */ } }
+        setResult({ ...saved, image: r.image, kind: 'ai' });
+      }
+    } catch (e) { toast(errText(e), 'error'); } finally { setBusy(false); setAiStage(null); }
   };
+  const aiText = aiStage ? (aiStage.stage === 'queue' ? t('vton.queue', { n: aiStage.position ?? '…' }) : aiStage.stage === 'generating' ? t('vton.generating') : t('vton.connect')) : null;
   const buy = async () => {
     if (!variant) { toast(t('product.selectSizeFirst'), 'error'); return; }
     if (await addToCart(variant.id, 1, { silent: true })) navigate('/checkout');
@@ -153,8 +166,8 @@ export default function PhotoTryOn({ token, product: initial, more = [], onExit 
             </label>
             {photo.own && <button className="link-muted small" onClick={() => setPhoto({ src: mannequin(), ratio: 1.5, own: false })}>{t('photo.mannequin')}</button>}
           </div>
-          {photo.own && <button className="btn btn-ai btn-block" onClick={genAi} disabled={!meta?.features?.ai || busy === 'ai'}><IconSpark size={18} /> {busy === 'ai' ? t('photo.aiGenerating') : t('photo.aiReal')}</button>}
-          {photo.own && !meta?.features?.ai && <p className="muted small">{t('photo.aiRealOff')}</p>}
+          {photo.own && <button className="btn btn-ai btn-block" onClick={genAi} disabled={(!meta?.features?.ai && !freeAi) || busy === 'ai'}><IconSpark size={18} /> {busy === 'ai' ? t('photo.aiGenerating') : t('photo.aiReal')}</button>}
+          {photo.own && !meta?.features?.ai && <p className={`muted small ${aiText ? 'vton-live' : ''}`}>{aiText || (freeAi ? t('vton.note') : t('photo.aiRealOff'))}</p>}
           <div className={`photo-sliders ${showAuto ? 'is-off' : ''}`}>
             <label><span>{t('photo.size')}</span><input type="range" min="10" max="100" value={pos.w} onChange={(e) => setPos({ ...pos, w: Number(e.target.value) })} /></label>
             <label><span>{t('photo.rotate')}</span><input type="range" min="-30" max="30" value={pos.r} onChange={(e) => setPos({ ...pos, r: Number(e.target.value) })} /></label>

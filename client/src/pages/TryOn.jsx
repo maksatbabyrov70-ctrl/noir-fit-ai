@@ -8,6 +8,7 @@ import { ColorSizePicker } from './Product.jsx';
 import { TryOnEngine, garmentForAi, GROUP } from '../lib/tryon-engine.js';
 import { media, isDemo } from '../lib/format.js';
 import { startTryOnHere } from '../lib/tryon-start.js';
+import { freeTryOn, vtonSupports } from '../lib/vton.js';
 import PhotoTryOn from './PhotoTryOn.jsx';
 import { IconSpark, IconQr, IconBody, IconCamera, IconSwitch, IconBack, IconBag, IconDownload, IconCheck, IconSearch, IconClose, IconShield } from '../components/Icons.jsx';
 
@@ -218,6 +219,8 @@ export function MobileTryOn({ params }) {
   const [sheet, setSheet] = useState(false);
   const [busy, setBusy] = useState(null);
   const [result, setResult] = useState(null);
+  const [aiStage, setAiStage] = useState(null);
+  const freeAi = isDemo();
   const [opts, setOpts] = useState({ skeleton: false, silhouette: false, fit: true });
   const [photoMode, setPhotoMode] = useState(false);
 
@@ -280,13 +283,23 @@ export function MobileTryOn({ params }) {
   };
   const ai = async () => {
     if (!engine.current) return;
+    if (!st.ai && !vtonSupports(product)) { toast(t('vton.onlyTops'), 'error'); return; }
     setBusy('ai');
     try {
-      const [personImage, garmentImage] = [engine.current.rawFrame(), await garmentForAi(product, color)];
-      const r = await post(`/api/m/${params.token}/ai`, { personImage, garmentImage, productId: product.id, colorId: color.id });
-      setResult({ ...r, before: personImage });
-    } catch (e) { toast(errText(e), 'error'); } finally { setBusy(null); }
+      if (st.ai) {
+        const [personImage, garmentImage] = [engine.current.rawFrame(), await garmentForAi(product, color)];
+        const r = await post(`/api/m/${params.token}/ai`, { personImage, garmentImage, productId: product.id, colorId: color.id });
+        setResult({ ...r, before: personImage });
+      } else {
+        // бесплатная генеративная примерка (IDM-VTON на Hugging Face)
+        const r = await freeTryOn({ personSrc: engine.current.rawFrame(), product, color, onStatus: setAiStage });
+        let saved = {};
+        if (!r.remote) { try { saved = await post(`/api/m/${params.token}/results`, { image: r.image, productId: product.id, colorId: color.id }); } catch { /* показываем и без сохранения */ } }
+        setResult({ ...saved, image: r.image, before: r.before, kind: 'ai' });
+      }
+    } catch (e) { toast(errText(e), 'error'); } finally { setBusy(null); setAiStage(null); }
   };
+  const aiText = aiStage ? (aiStage.stage === 'queue' ? t('vton.queue', { n: aiStage.position ?? '…' }) : aiStage.stage === 'generating' ? t('vton.generating') : t('vton.connect')) : null;
   const buy = async () => {
     if (!variant) { setSheet(true); toast(t('product.selectSizeFirst'), 'error'); return; }
     if (await addToCart(variant.id, 1, { silent: true })) {
@@ -355,12 +368,12 @@ export function MobileTryOn({ params }) {
         )}
         <div className="cam-actions">
           <button className="cam-action" onClick={save} disabled={!cam.ok || !!busy}><IconDownload /><span>{busy === 'save' ? '…' : t('m.save')}</span></button>
-          <button className="cam-action ai" onClick={ai} disabled={!cam.ok || !!busy || !st.ai} title={!st.ai ? t('tryon.aiOff') : ''}>
+          <button className="cam-action ai" onClick={ai} disabled={!cam.ok || !!busy || (!st.ai && !freeAi)} title={!st.ai && !freeAi ? t('tryon.aiOff') : ''}>
             <IconSpark /><span>{busy === 'ai' ? t('m.aiWorking') : t('m.aiTry')}</span>
           </button>
           <button className="cam-action buy" onClick={buy} disabled={!!busy}><IconBag /><span>{t('m.buy')}</span></button>
         </div>
-        {!st.ai && <p className="cam-note">{t('m.aiOffNote')}</p>}
+        {!st.ai && <p className="cam-note">{aiText || (freeAi ? t('vton.note') : t('m.aiOffNote'))}</p>}
       </div>
 
       {result && (
