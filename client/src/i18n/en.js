@@ -297,7 +297,7 @@ export default {
   'look.off': "Remove AI look",
   'look.wait': "Then the item will move with you in the camera",
   'look.fitting': "Bringing the item to life in the camera…",
-  'look.tip': "Move smoothly · Video like Anywear →",
+  'look.tip': "Want video like Anywear?",
   'look.onlyTop': "Tops and dresses come to life in the camera. For trousers and skirts we make an AI photo.",
   'look.freeTitle': "Free: AI look",
   'look.freeAbout': "The neural network draws the item right on you once (30–90 seconds), with folds and lighting. Then the item moves with you in the camera. Move smoothly; after sharp turns, press “Redo”.",

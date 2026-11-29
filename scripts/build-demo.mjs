@@ -41,7 +41,7 @@ const html = `<!DOCTYPE html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<meta name="theme-color" content="#0a0a0a" />
+<meta name="theme-color" content="#f6f4f8" />
 <title>NOIR FIT AI</title>
 <style>${css}</style>
 </head>

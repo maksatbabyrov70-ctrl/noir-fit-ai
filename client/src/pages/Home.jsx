@@ -29,13 +29,13 @@ function FittingMirror({ product }) {
       <div className="mirror-glass">
         <svg className="dress-form" viewBox="0 0 300 520" aria-hidden="true">
           <defs>
-            <linearGradient id="dfNeck" x1="0" x2="1"><stop offset="0" stopColor="#8f949a" /><stop offset=".5" stopColor="#c9cdd2" /><stop offset="1" stopColor="#7d8288" /></linearGradient>
-            <linearGradient id="dfPole" x1="0" x2="1"><stop offset="0" stopColor="#5d6167" /><stop offset=".5" stopColor="#b9bdc2" /><stop offset="1" stopColor="#5d6167" /></linearGradient>
+            <linearGradient id="dfNeck" x1="0" x2="1"><stop offset="0" stopColor="#978ea3" /><stop offset=".5" stopColor="#d6d0df" /><stop offset="1" stopColor="#857b92" /></linearGradient>
+            <linearGradient id="dfPole" x1="0" x2="1"><stop offset="0" stopColor="#675d73" /><stop offset=".5" stopColor="#c2bacd" /><stop offset="1" stopColor="#675d73" /></linearGradient>
           </defs>
-          <ellipse cx="150" cy="40" rx="24" ry="7" fill="#b3b8be" />
+          <ellipse cx="150" cy="40" rx="24" ry="7" fill="#bdb4c9" />
           <path d="M126 40 L126 78 Q150 88 174 78 L174 40 Z" fill="url(#dfNeck)" />
           <rect x="145" y="300" width="10" height="180" fill="url(#dfPole)" />
-          <path d="M150 478 L92 512 M150 478 L208 512 M150 478 L150 514" stroke="#6f747a" strokeWidth="6" strokeLinecap="round" />
+          <path d="M150 478 L92 512 M150 478 L208 512 M150 478 L150 514" stroke="#786e85" strokeWidth="6" strokeLinecap="round" />
         </svg>
         {img && <img className={`mirror-item ${official ? 'is-official' : 'is-photo'}`} src={media(img)} alt={tr(product.name)} />}
         <div className="mirror-scan" aria-hidden="true" />
@@ -102,7 +102,12 @@ export default function Home() {
             </div>
             <p className="hero-note">{t('home.heroNote')}</p>
           </div>
-          <FittingMirror product={heroItem} />
+          {/* кабинка примерочной: штора, подвязанная сантиметровой лентой, и зеркало */}
+          <div className="booth">
+            <span className="booth-rod" aria-hidden="true" />
+            <span className="booth-curtain" aria-hidden="true"><i /></span>
+            <FittingMirror product={heroItem} />
+          </div>
         </div>
       </section>
 

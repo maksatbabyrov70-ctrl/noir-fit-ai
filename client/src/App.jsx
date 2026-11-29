@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AppProvider, useApp } from './lib/store.jsx';
 import { useLocation, matchRoute, Link } from './lib/router.jsx';
 import { Header, Footer } from './components/Layout.jsx';
@@ -14,11 +14,14 @@ import AdminPage from './pages/Admin.jsx';
 
 function DemoBanner() {
   const { t } = useApp();
-  if (!window.__NOIR_DEMO) return null;
+  const [hidden, setHidden] = useState(() => { try { return sessionStorage.getItem('noir_demo_banner') === '0'; } catch { return false; } });
+  if (!window.__NOIR_DEMO || hidden) return null;
+  const close = () => { setHidden(true); try { sessionStorage.setItem('noir_demo_banner', '0'); } catch { /* приватный режим */ } };
   return (
     <div className="demo-banner">
       <span>{t('demo.banner')}</span>
       <button onClick={() => { window.__NOIR_DEMO_RESET(); window.location.reload(); }}>{t('demo.reset')}</button>
+      <button className="demo-x" onClick={close} aria-label={t('common.close')}>✕</button>
     </div>
   );
 }
