@@ -4,7 +4,9 @@ import { Modal } from './Ui.jsx';
 import { IconSpark, IconImage } from './Icons.jsx';
 import { liveAvailable, liveKey, startLive, dressLive, LIVE_PRICE_PER_SEC } from '../lib/live.js';
 import { get } from '../lib/api.js';
-import { loadImage } from '../lib/tryon-engine.js';
+import { loadImage, GROUP } from '../lib/tryon-engine.js';
+import { freeTryOn, vtonSupports } from '../lib/vton.js';
+import AiProgress from './AiProgress.jsx';
 
 /**
  * Живая AI-примерка (Decart Lucy V-TON), как в Anywear: камера → нейросеть → видео,
@@ -107,6 +109,93 @@ export function useLiveAI({ engineRef, facing = 'user' }) {
   return { live, start, stop, dress, flip, frame, videoRef, settings, setSettings };
 }
 
+/**
+ * Бесплатный «AI-образ» (без ключа Decart): нейросеть один раз рисует вещь прямо на вас
+ * (AI-фото, 30–90 с), затем движок натягивает эту вещь на вашу позу в каждом кадре камеры.
+ * Похоже на подход Decart: внешний вид — от нейросети, движение — от камеры.
+ */
+export function useAiLook({ engineRef }) {
+  const { t, toast, errText } = useApp();
+  const [look, setLook] = useState(null); // { busy, stage, shot } | { on, image, before, model }
+  const token = useRef(0);
+
+  const apply = useCallback(async (image, facing, extra = {}) => {
+    const eng = engineRef.current;
+    if (!eng || !image) return false;
+    const id = ++token.current;
+    setLook({ busy: true, stage: { stage: 'fit' }, shot: extra.before || image });
+    try {
+      await eng.setAiLook(image, { flipped: facing === 'user' });
+      if (token.current !== id) return false;
+      setLook({ on: true, image, before: extra.before || null, model: extra.model || null });
+      return true;
+    } catch (e) {
+      if (token.current === id) { setLook(null); toast(errText({ code: e.code || 'LOOK_FAILED' }), 'error'); }
+      return false;
+    }
+  }, [engineRef, toast, errText]);
+
+  const start = useCallback(async (garment, { onPhoto } = {}) => {
+    const eng = engineRef.current;
+    if (!eng || !garment) return;
+    const type = garment.custom ? garment.custom.type : garment.product.type;
+    const grp = GROUP[type] || 'top';
+    if (grp !== 'top' && grp !== 'dress') {
+      // брюки и юбки нейросеть переодевает только на фото — показываем AI-фото
+      if (onPhoto) { toast(t('look.onlyTop'), 'ok'); onPhoto(); } else toast(t('look.onlyTop'), 'error');
+      return;
+    }
+    if (!garment.custom && !vtonSupports(garment.product)) { toast(t('vton.onlyTops'), 'error'); return; }
+    const id = ++token.current;
+    const facing = eng.facing;
+    let shot;
+    try { shot = eng.rawFrame(); } catch { return; }
+    eng.clearAiLook();
+    setLook({ busy: true, stage: { stage: 'connect' }, shot });
+    try {
+      const r = await freeTryOn({
+        personSrc: shot, product: garment.product, color: garment.color, custom: garment.custom,
+        onStatus: (st) => { if (token.current === id) setLook((l) => (l && l.busy ? { ...l, stage: st } : l)); },
+      });
+      if (token.current !== id) return;
+      setLook({ busy: true, stage: { stage: 'fit' }, shot: r.before || shot });
+      await eng.setAiLook(r.image, { flipped: facing === 'user' });
+      if (token.current !== id) return;
+      setLook({ on: true, image: r.image, before: r.before, model: r.model });
+    } catch (e) {
+      if (token.current === id) { setLook(null); toast(errText({ code: e.code || 'LOOK_FAILED' }), 'error'); }
+    }
+  }, [engineRef, toast, errText, t]);
+
+  const stop = useCallback(() => {
+    token.current++;
+    if (engineRef.current) engineRef.current.clearAiLook();
+    setLook(null);
+  }, [engineRef]);
+
+  useEffect(() => () => { token.current++; }, []);
+  return { look, start, apply, stop };
+}
+
+/** Экран ожидания и строка «AI-образ включён» */
+export function AiLookLayer({ look, ai, garment }) {
+  const { t } = useApp();
+  const l = look.look;
+  if (!l) return null;
+  if (l.busy) return <AiProgress image={l.shot} stage={l.stage} note={t('look.wait')} />;
+  return (
+    <>
+      <div className="live-bar look-bar" role="status">
+        <IconSpark size={14} />
+        <span>{t('look.on')}{l.model ? ` · ${l.model}` : ''}</span>
+        <button onClick={() => look.start(garment())}>{t('look.redo')}</button>
+        <button className="look-x" onClick={look.stop} aria-label={t('look.off')} title={t('look.off')}>✕</button>
+      </div>
+      <button className="look-tip" onClick={() => ai.setSettings(true)}>{t('look.tip')}</button>
+    </>
+  );
+}
+
 /** Видео с надетой вещью поверх камеры + статус, время и примерная стоимость */
 export function LiveLayer({ ai }) {
   const { t } = useApp();
@@ -141,7 +230,7 @@ export function LiveLayer({ ai }) {
 }
 
 /** Настройки живого AI: на сайте без сервера ключ хранится только в этом браузере */
-export function LiveSettings({ ai, onReady }) {
+export function LiveSettings({ ai, onReady, onFree }) {
   const { t, meta } = useApp();
   const [key, setKey] = useState(liveKey.get());
   const server = !!(meta && meta.features && meta.features.live);
@@ -149,6 +238,14 @@ export function LiveSettings({ ai, onReady }) {
   return (
     <Modal open={ai.settings} onClose={close} title={t('live.title')}>
       <div className="live-settings">
+        {onFree && (
+          <div className="live-mode">
+            <strong>{t('look.freeTitle')}</strong>
+            <p>{t('look.freeAbout')}</p>
+            <button className="btn btn-sm" type="button" onClick={() => { close(); onFree(); }}><IconSpark size={14} /> {t('look.freeStart')}</button>
+          </div>
+        )}
+        <strong className="live-mode-title">{t('live.paidTitle')}</strong>
         <p>{t('live.about')}</p>
         <ol>
           <li>{t('live.step1')} <a href="https://platform.decart.ai" target="_blank" rel="noreferrer">platform.decart.ai</a></li>
@@ -174,11 +271,17 @@ export function LiveSettings({ ai, onReady }) {
   );
 }
 
-export function LiveButton({ ai, garment, className = '' }) {
-  const { t } = useApp();
+/** «AI Live»: с ключом Decart — живое видео; без ключа — выбор: бесплатный AI-образ или подключить Decart */
+export function LiveButton({ ai, look, garment, className = '' }) {
+  const { t, meta } = useApp();
   const on = !!ai.live;
+  const click = () => {
+    if (on) { ai.stop(); return; }
+    if (liveAvailable(meta)) { if (look) look.stop(); ai.start(garment()); return; }
+    ai.setSettings(true);
+  };
   return (
-    <button className={`live-btn ${on ? 'on' : ''} ${className}`} onClick={() => (on ? ai.stop() : ai.start(garment()))} aria-pressed={on}>
+    <button className={`live-btn ${on ? 'on' : ''} ${className}`} onClick={click} aria-pressed={on}>
       <IconSpark size={16} /> {on ? t('live.stop') : t('live.start')}
     </button>
   );

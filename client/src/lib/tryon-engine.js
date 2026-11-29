@@ -156,6 +156,97 @@ function boxBlur(src, w, h, r) {
 
 export class CameraError extends Error { constructor(code) { super(code); this.code = code; } }
 
+/* ---------- AI-образ: вещь с AI-снимка, натянутая на живую позу ---------- */
+
+const LOOK_GRID = { cols: 2, rows: 3 };
+const lookFail = (code) => Object.assign(new Error(code), { code });
+
+/**
+ * Опорные точки AI-образа: сетка корпуса (от плеч до низа вещи) и рукава вдоль рук.
+ * Строятся одинаково на AI-снимке и в живом кадре — совпадение точек и задаёт деформацию вещи.
+ * Направления берутся от анатомических левого/правого плеча, поэтому зеркальная камера не «выворачивает» вещь.
+ */
+function lookPoints(P, bottomK = 0.45) {
+  const ok = (i) => P[i] && P[i].v > 0.45;
+  if (!ok(11) || !ok(12)) return null;
+  const A = P[11], B = P[12];
+  const sw = Math.hypot(B.x - A.x, B.y - A.y);
+  if (sw < 6) return null;
+  const at = (p, v, k) => ({ x: p.x + v.x * k, y: p.y + v.y * k });
+  const unit = (p, q) => { const l = Math.hypot(q.x - p.x, q.y - p.y) || 1; return { x: (q.x - p.x) / l, y: (q.y - p.y) / l }; };
+  const ex = unit(A, B);
+  let down = { x: -ex.y, y: ex.x };
+  if (down.y < 0) down = { x: -down.x, y: -down.y };
+  const hips = ok(23) && ok(24);
+  const HA = hips ? P[23] : at(at(A, ex, sw * 0.15), down, sw * 1.5);
+  const HB = hips ? P[24] : at(at(B, ex, -sw * 0.15), down, sw * 1.5);
+  const sh = { x: (A.x + B.x) / 2, y: (A.y + B.y) / 2 }, hip = { x: (HA.x + HB.x) / 2, y: (HA.y + HB.y) / 2 };
+  const torso = Math.hypot(hip.x - sh.x, hip.y - sh.y) || sw * 1.5;
+  const ey = unit(sh, hip), eh = unit(HA, HB);
+  const TA = at(at(A, ex, -sw * 0.42), ey, -sw * 0.38), TB = at(at(B, ex, sw * 0.42), ey, -sw * 0.38);
+  const BA = at(at(HA, eh, -sw * 0.55), ey, torso * bottomK), BB = at(at(HB, eh, sw * 0.55), ey, torso * bottomK);
+  const { cols, rows } = LOOK_GRID;
+  const grid = [];
+  for (let r = 0; r <= rows; r++) {
+    for (let c = 0; c <= cols; c++) {
+      const a = c / cols, b = r / rows;
+      const top = { x: TA.x + (TB.x - TA.x) * a, y: TA.y + (TB.y - TA.y) * a };
+      const bot = { x: BA.x + (BB.x - BA.x) * a, y: BA.y + (BB.y - BA.y) * a };
+      grid.push({ x: top.x + (bot.x - top.x) * b, y: top.y + (bot.y - top.y) * b });
+    }
+  }
+  // «рукость» кадра: у зеркального изображения знак другой — рукава не переворачиваются
+  const hand = ex.x * ey.y - ex.y * ey.x >= 0 ? 1 : -1;
+  const quad = (p0, p1, r, e0, e1) => {
+    const d = unit(p0, p1), pp = { x: -d.y * hand, y: d.x * hand };
+    const s = at(p0, d, -e0), e = at(p1, d, e1);
+    return [at(s, pp, r), at(e, pp, r), at(e, pp, -r), at(s, pp, -r)];
+  };
+  const arms = [[11, 13, 15], [12, 14, 16]].map(([si, ei, wi], side) => {
+    const S = P[si];
+    const seen = ok(ei);
+    const E = seen ? P[ei] : at(at(S, ey, sw * 0.85), ex, side === 0 ? -sw * 0.08 : sw * 0.08);
+    const W = seen && ok(wi) ? P[wi] : at(E, unit(S, E), sw * 0.75);
+    const r1 = sw * 0.26, r2 = sw * 0.22; // половина ширины рукава: шире — рукав «унесёт» край груди
+    return { S, E, W, r1, r2, seen, upper: quad(S, E, r1, r1, r1 * 0.6), fore: quad(E, W, r2, r2 * 0.6, sw * 0.3) };
+  });
+  return { sw, torso, grid, arms };
+}
+
+/** Аффинно переносит треугольник картинки s0-s1-s2 в треугольник экрана d0-d1-d2 */
+function warpTri(ctx, img, s0, s1, s2, d0, d1, d2) {
+  const det = (s1.x - s0.x) * (s2.y - s0.y) - (s2.x - s0.x) * (s1.y - s0.y);
+  if (Math.abs(det) < 1e-6) return;
+  const a = ((d1.x - d0.x) * (s2.y - s0.y) - (d2.x - d0.x) * (s1.y - s0.y)) / det;
+  const b = ((d1.y - d0.y) * (s2.y - s0.y) - (d2.y - d0.y) * (s1.y - s0.y)) / det;
+  const c = ((d2.x - d0.x) * (s1.x - s0.x) - (d1.x - d0.x) * (s2.x - s0.x)) / det;
+  const d = ((d2.y - d0.y) * (s1.x - s0.x) - (d1.y - d0.y) * (s2.x - s0.x)) / det;
+  const cx = (d0.x + d1.x + d2.x) / 3, cy = (d0.y + d1.y + d2.y) / 3;
+  const grow = (p) => { const dx = p.x - cx, dy = p.y - cy, l = Math.hypot(dx, dy) || 1; return { x: p.x + (dx / l) * 0.8, y: p.y + (dy / l) * 0.8 }; };
+  const [g0, g1, g2] = [grow(d0), grow(d1), grow(d2)]; // чуть шире — без щелей между треугольниками
+  ctx.save();
+  ctx.beginPath(); ctx.moveTo(g0.x, g0.y); ctx.lineTo(g1.x, g1.y); ctx.lineTo(g2.x, g2.y); ctx.closePath(); ctx.clip();
+  ctx.setTransform(a, b, c, d, d0.x - a * s0.x - c * s0.y, d0.y - b * s0.x - d * s0.y);
+  ctx.drawImage(img, 0, 0);
+  ctx.restore();
+}
+
+/** Классы «одежда/кожа/…» для одной картинки: { arr, w, h } */
+function segmentStill(seg, canvas) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (r) => {
+      if (done) return;
+      done = true;
+      const m = r && r.categoryMask;
+      if (!m) { resolve(null); return; }
+      try { resolve({ arr: Uint8Array.from(m.getAsUint8Array()), w: m.width, h: m.height }); } catch { resolve(null); }
+    };
+    try { const out = seg.segment(canvas, finish); if (out && out.categoryMask) finish(out); } catch { finish(null); }
+    setTimeout(() => finish(null), 10000);
+  });
+}
+
 const mpPromises = {};
 /** mode: 'VIDEO' — живая камера (следит за человеком между кадрами), 'IMAGE' — отдельное фото */
 async function loadMediaPipe(mode = 'VIDEO') {
@@ -423,6 +514,141 @@ export class TryOnEngine {
     ctx.restore();
   }
 
+  /**
+   * AI-образ: нейросеть один раз нарисовала вещь прямо на человеке (AI-фото).
+   * Из снимка вырезается одежда, по позе на снимке строится сетка; дальше в каждом кадре сетка
+   * натягивается на текущую позу — вещь со складками и светом с AI-фото повторяет движения.
+   * flipped — снимок сделан фронтальной камерой (он зеркальный относительно видео).
+   */
+  async setAiLook(src, { flipped = false } = {}) {
+    this.aiLook = null;
+    if (this.group !== 'top' && this.group !== 'dress') throw lookFail('LOOK_GROUP');
+    let img;
+    try { img = await loadImage(src); } catch { throw lookFail('LOOK_BLOCKED'); }
+    const k = Math.min(1, 768 / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+    const w = Math.max(1, Math.round(img.naturalWidth * k)), h = Math.max(1, Math.round(img.naturalHeight * k));
+    const mk = () => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+    const base = mk();
+    const bx = base.getContext('2d', { willReadFrequently: true });
+    if (flipped) { bx.translate(w, 0); bx.scale(-1, 1); }
+    bx.drawImage(img, 0, 0, w, h);
+    bx.setTransform(1, 0, 0, 1, 0, 0);
+    try { bx.getImageData(0, 0, 1, 1); } catch { throw lookFail('LOOK_BLOCKED'); }
+    // поза на AI-снимке
+    const test = typeof window !== 'undefined' && window.__NOIR_TEST_LANDMARKER;
+    let lmk;
+    try { lmk = test || await loadMediaPipe('IMAGE'); } catch (e) { throw lookFail(e.code || 'MODEL_FAILED'); }
+    let res = null;
+    try { res = !test && typeof lmk.detect === 'function' ? lmk.detect(base) : lmk.detectForVideo(base, performance.now()); } catch { res = null; }
+    try { ((res && res.segmentationMasks) || []).forEach((m) => m && m.close && m.close()); } catch { /* старый API */ }
+    const lm = res && res.landmarks && res.landmarks[0];
+    const grp = this.group;
+    const bottomK = grp === 'dress' ? 1.6 : 0.45;
+    const src0 = lm && lookPoints(lm.map((p) => ({ x: p.x * w, y: p.y * h, v: p.visibility ?? 1 })), bottomK);
+    if (!src0) throw lookFail('LOOK_NO_BODY');
+    // где на снимке одежда
+    let seg;
+    try { seg = await loadSegmenter('IMAGE'); } catch { throw lookFail('MODEL_FAILED'); }
+    const cls = await segmentStill(seg, base);
+    if (!cls) throw lookFail('LOOK_FAILED');
+    const { arr, w: mw, h: mh } = cls;
+    let max = 0;
+    for (let i = 0; i < arr.length; i += 97) if (arr[i] > max) max = arr[i];
+    const scale = max > 6 ? 5 / 255 : 1;
+    let a = new Float32Array(mw * mh), count = 0;
+    for (let i = 0; i < mw * mh; i++) { const c = scale === 1 ? arr[i] : Math.round(arr[i] * scale); if (c === SEG.clothes) { a[i] = 1; count++; } }
+    if (count < mw * mh * 0.02) throw lookFail('LOOK_NO_CLOTHES');
+    a = boxBlur(a, mw, mh, 1); // мягкий край и без «дырок»
+    const mc = document.createElement('canvas'); mc.width = mw; mc.height = mh;
+    const mx = mc.getContext('2d'), im = mx.createImageData(mw, mh);
+    for (let i = 0; i < mw * mh; i++) { const v = Math.min(1, Math.max(0, (a[i] - 0.25) / 0.5)); im.data[i * 4] = 255; im.data[i * 4 + 1] = 255; im.data[i * 4 + 2] = 255; im.data[i * 4 + 3] = Math.round(v * 255); }
+    mx.putImageData(im, 0, 0);
+    const tex = mk(), tx = tex.getContext('2d');
+    tx.drawImage(base, 0, 0); tx.globalCompositeOperation = 'destination-in'; tx.imageSmoothingEnabled = true; tx.drawImage(mc, 0, 0, w, h);
+    // рукава отдельно от корпуса: при поднятой руке рукав уходит вместе с ней
+    const caps = mk(), cx = caps.getContext('2d');
+    cx.strokeStyle = '#fff'; cx.lineCap = 'round'; cx.lineJoin = 'round';
+    const lerp = (p, q, t) => ({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t });
+    const sampleArm = [];
+    src0.arms.forEach((arm) => {
+      if (!arm.seen) return;
+      const s0 = lerp(arm.S, arm.E, 0.1), w1 = lerp(arm.E, arm.W, 1.25);
+      cx.lineWidth = arm.r1 * 2; cx.beginPath(); cx.moveTo(s0.x, s0.y); cx.lineTo(arm.E.x, arm.E.y); cx.stroke();
+      cx.lineWidth = arm.r2 * 2; cx.beginPath(); cx.moveTo(arm.E.x, arm.E.y); cx.lineTo(w1.x, w1.y); cx.stroke();
+      // длинный рукав? смотрим, одежда ли на предплечье
+      let on = 0, n = 0;
+      for (let t = 0.3; t <= 0.8; t += 0.1) {
+        const p = lerp(arm.E, arm.W, t);
+        const ix = Math.min(mw - 1, Math.max(0, Math.round((p.x / w) * mw))), iy = Math.min(mh - 1, Math.max(0, Math.round((p.y / h) * mh)));
+        on += a[iy * mw + ix] > 0.5 ? 1 : 0; n++;
+      }
+      sampleArm.push(on / n);
+    });
+    const texArms = mk(), ax = texArms.getContext('2d');
+    ax.drawImage(tex, 0, 0); ax.globalCompositeOperation = 'destination-in'; ax.drawImage(caps, 0, 0);
+    const texTorso = mk(), ox = texTorso.getContext('2d');
+    ox.drawImage(tex, 0, 0); ox.globalCompositeOperation = 'destination-out'; ox.drawImage(caps, 0, 0);
+    const defLong = ['longsleeve', 'shirt', 'hoodie', 'jacket', 'puffer'].includes(this.garmentType);
+    const long = sampleArm.length ? Math.max(...sampleArm) > 0.5 : defLong;
+    const tone = averageTone(texTorso) || averageTone(tex) || this.fabric || '#777777';
+    this.aiLook = { texTorso, texArms, src: src0, bottomK, tone, long, w, h, at: performance.now() };
+    return { long, tone };
+  }
+
+  clearAiLook() { this.aiLook = null; }
+
+  drawAiLook(P, g) {
+    const look = this.aiLook;
+    const D = lookPoints(P, look.bottomK);
+    if (!D) return false;
+    const [lctx] = this.layers(g);
+    lctx.setTransform(1, 0, 0, 1, 0, 0); lctx.globalCompositeOperation = 'source-over'; lctx.globalAlpha = 1; lctx.filter = 'none';
+    lctx.clearRect(0, 0, g.w, g.h);
+    lctx.imageSmoothingEnabled = true;
+    const S = look.src, { cols, rows } = LOOK_GRID;
+    const id = (r, c) => r * (cols + 1) + c;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const p0 = id(r, c), p1 = id(r, c + 1), p2 = id(r + 1, c + 1), p3 = id(r + 1, c);
+        warpTri(lctx, look.texTorso, S.grid[p0], S.grid[p1], S.grid[p2], D.grid[p0], D.grid[p1], D.grid[p2]);
+        warpTri(lctx, look.texTorso, S.grid[p0], S.grid[p2], S.grid[p3], D.grid[p0], D.grid[p2], D.grid[p3]);
+      }
+    }
+    S.arms.forEach((sa, i) => {
+      if (!sa.seen) return;
+      for (const part of ['upper', 'fore']) {
+        const s = sa[part], d = D.arms[i][part];
+        warpTri(lctx, look.texArms, s[0], s[1], s[2], d[0], d[1], d[2]);
+        warpTri(lctx, look.texArms, s[0], s[2], s[3], d[0], d[2], d[3]);
+      }
+    });
+    // кисти рук остаются поверх вещи (жест перед грудью, рука на поясе)
+    if (this.segFresh() && this.skinC) {
+      const hc = this.handC || (this.handC = document.createElement('canvas'));
+      if (hc.width !== g.w || hc.height !== g.h) { hc.width = g.w; hc.height = g.h; }
+      const hx = hc.getContext('2d');
+      hx.setTransform(1, 0, 0, 1, 0, 0); hx.globalCompositeOperation = 'source-over'; hx.clearRect(0, 0, g.w, g.h);
+      hx.fillStyle = '#fff';
+      let any = false;
+      [[15, 19], [16, 20]].forEach(([wi, fi]) => {
+        if (!(P[wi] && P[wi].v > 0.45)) return;
+        const W = P[wi], F = P[fi] && P[fi].v > 0.3 ? P[fi] : W;
+        hx.beginPath(); hx.arc((W.x + F.x) / 2, (W.y + F.y) / 2, D.sw * 0.26, 0, Math.PI * 2); hx.fill();
+        any = true;
+      });
+      if (any) {
+        hx.globalCompositeOperation = 'destination-in'; this.drawVideoSpace(hx, this.skinC, g); hx.globalCompositeOperation = 'source-over';
+        lctx.globalCompositeOperation = 'destination-out'; lctx.drawImage(hc, 0, 0); lctx.globalCompositeOperation = 'source-over';
+      }
+    }
+    const fade = Math.min(1, (performance.now() - look.at) / 600); // мягкое появление
+    const o = this.outSize;
+    this.ctx.save(); this.ctx.globalAlpha = fade;
+    if (o && (o.w !== g.w || o.h !== g.h)) this.ctx.drawImage(this.layer, 0, 0, o.w, o.h); else this.ctx.drawImage(this.layer, 0, 0);
+    this.ctx.restore();
+    return true;
+  }
+
   drawGarment(P, g) {
     if (!this.garment) return null;
     const vis = (...ids) => ids.every((i) => P[i].v > 0.45);
@@ -450,6 +676,15 @@ export class TryOnEngine {
       if (!hasHips) hint = 'STEP_BACK';
       const long = ['longsleeve', 'shirt', 'hoodie', 'jacket', 'puffer'].includes(this.garmentType);
       const hem = { tshirt: 0.12, longsleeve: 0.12, shirt: 0.16, hoodie: 0.14, jacket: 0.24, puffer: 0.2 }[this.garmentType] ?? 0.14;
+      if (this.aiLook) {
+        // AI-образ: ваша одежда перекрашивается в тон вещи, поверх — вещь, нарисованная нейросетью, по текущей позе
+        const bottom = grp === 'dress' ? (vis(L.lKnee, L.rKnee) ? d(sh, mid(P[L.lKnee], P[L.rKnee])) * 1.1 : torso * 2.1) : torso * (1 + hem);
+        const sc = this.scaled(P, g), k = sc.k;
+        if (this.segFresh()) this.drawTopRecolor(sc.P, sc.g, { u, n, sw: sw * k, sh: { x: sh.x * k, y: sh.y * k }, torso: torso * k, long: this.aiLook.long, bottom: bottom * k }, { tone: this.aiLook.tone, details: false });
+        this.drawAiLook(sc.P, sc.g);
+        this.lastFitted = true;
+        return hint;
+      }
       // «по фигуре» с нейросетью одежды: перекрашиваем вашу настоящую одежду (и кожу рук/торса) в вещь
       if (this.segFresh()) {
         const bottom = grp === 'dress' ? (vis(L.lKnee, L.rKnee) ? d(sh, mid(P[L.lKnee], P[L.rKnee])) * 1.1 : torso * 2.1) : torso * (1 + hem);

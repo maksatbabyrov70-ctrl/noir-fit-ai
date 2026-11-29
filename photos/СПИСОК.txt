@@ -31,3 +31,4 @@ NOIR FIT AI — официальные фото товаров
 [нет]   wrangler-icons-denim-jacket.jpg   — Джинсовая куртка Wrangler Icons
 [есть]  prada-re-nylon-belted-jacket.jpg   — Куртка Prada Re-Nylon с ремнём
 [нет]   zara-faux-leather-biker-jacket.jpg   — Куртка-косуха Zara из эко-кожи
+[нет]   nike-test-tee.jpg   — Футболка Nike Test

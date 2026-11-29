@@ -17,7 +17,7 @@ export function Compare({ before, after }) {
 }
 
 /** Экран ожидания генерации: замороженный кадр, шаги «ателье» и честный статус очереди */
-export default function AiProgress({ image, stage }) {
+export default function AiProgress({ image, stage, note = null }) {
   const { t } = useApp();
   const [i, setI] = useState(0);
   useEffect(() => {
@@ -26,7 +26,8 @@ export default function AiProgress({ image, stage }) {
   }, []);
   const status = !stage ? t('vton.connect')
     : stage.stage === 'queue' ? t('vton.queue', { n: stage.position ?? '…' })
-      : stage.stage === 'generating' ? t('vton.generating') : t('vton.connect');
+      : stage.stage === 'generating' ? t('vton.generating')
+        : stage.stage === 'fit' ? t('look.fitting') : t('vton.connect');
   return (
     <div className="ai-progress" role="status" aria-live="polite">
       {image && <img src={image} alt="" className="ai-progress-bg" />}
@@ -34,6 +35,7 @@ export default function AiProgress({ image, stage }) {
         <span className="ai-spinner" aria-hidden="true" />
         <strong key={i}>{t(`ai.msg${i + 1}`)}</strong>
         <span>{status}{stage && stage.model ? ` · ${stage.model}` : ''}</span>
+        {note && <small className="ai-progress-note">{note}</small>}
       </div>
     </div>
   );

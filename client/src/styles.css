@@ -191,7 +191,7 @@ button.color-dot:hover { transform: scale(1.12); }
 @keyframes toastIn { from { opacity: 0; transform: translateY(12px); } }
 
 /* ---------- Модальные окна ---------- */
-.modal-backdrop { position: fixed; inset: 0; z-index: 100; background: rgba(10, 10, 10, .55); display: grid; place-items: center; padding: 16px; animation: fadeIn .2s; overflow: auto; }
+.modal-backdrop { position: fixed; inset: 0; z-index: 160;  background: rgba(10, 10, 10, .55); display: grid; place-items: center; padding: 16px; animation: fadeIn .2s; overflow: auto; }
 .modal { background: var(--white); width: min(520px, 100%); max-height: calc(100vh - 32px); overflow: auto; box-shadow: var(--shadow); animation: modalIn .35s var(--ease); }
 .modal-wide { width: min(940px, 100%); }
 @keyframes modalIn { from { opacity: 0; transform: translateY(20px) scale(.98); } }
@@ -1017,3 +1017,19 @@ h4 { font-size: 13px; text-transform: none; letter-spacing: 0; font-weight: 600;
 .live-settings form { display: grid; gap: 10px; margin-top: 8px; }
 .live-settings .input { font-family: ui-monospace, Menlo, monospace; }
 @media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }
+
+/* AI-образ: вещь, нарисованная нейросетью, следует за движениями в камере */
+.look-bar { z-index: 4; gap: 8px; padding-left: 10px; }
+.look-bar svg { color: var(--tape); flex: none; }
+.look-bar .look-x { padding: 4px 9px; background: rgba(255, 255, 255, .16); color: #fff; }
+.look-tip { position: absolute; z-index: 4; left: 50%; top: 52px; translate: -50% 0; max-width: calc(100% - 24px); padding: 5px 11px; border-radius: 999px; background: rgba(0, 0, 0, .5); color: #fff; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+.look-tip:hover { background: rgba(0, 0, 0, .65); }
+.cam-page .look-tip { top: calc(var(--st) + 146px); }
+.tow-body .look-bar { top: 12px; }
+.ai-progress-note { font-size: 12px; color: var(--muted); }
+.tow-shot .look-animate { position: absolute; left: 50%; top: auto; right: auto; bottom: -14px; width: max-content; height: auto; translate: -50% 0; display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px; border-radius: 999px; background: var(--tape); color: var(--tape-ink); font-size: 11px; font-weight: 600; white-space: nowrap; }
+.look-animate { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.live-mode { display: grid; gap: 6px; justify-items: start; padding: 12px 14px; margin-bottom: 16px; border: 1px solid var(--line); border-radius: 12px; }
+.live-mode p { margin: 0; }
+.live-mode .btn { display: inline-flex; align-items: center; gap: 6px; }
+.live-mode-title { display: block; margin-bottom: 4px; }

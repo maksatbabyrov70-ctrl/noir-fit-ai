@@ -116,6 +116,7 @@ async function runModel(key, { Client, handle_file }, input, onStatus, timeoutMs
  * Возвращает { image, before, model } — image: data:URL (или ссылка на файл Space, если его нельзя скопировать).
  */
 export async function freeTryOn({ personSrc, product, color, custom = null, onStatus = () => {}, timeoutMs = 180000 }) {
+  if (typeof window !== 'undefined' && window.__NOIR_TEST_VTON) return window.__NOIR_TEST_VTON({ personSrc, product, custom, onStatus }); // для тестов без сети
   const grp = GROUP[custom ? custom.type : product.type] || 'top';
   const order = ORDER[grp];
   if (!order) throw Object.assign(new Error('VTON_UNSUPPORTED'), { code: 'VTON_UNSUPPORTED' });

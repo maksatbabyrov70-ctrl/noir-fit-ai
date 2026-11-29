@@ -3,13 +3,13 @@ import { createPortal } from 'react-dom';
 import { useApp } from '../lib/store.jsx';
 import { post } from '../lib/api.js';
 import { media } from '../lib/format.js';
-import { TryOnEngine } from '../lib/tryon-engine.js';
+import { TryOnEngine, GROUP } from '../lib/tryon-engine.js';
 import { QrModal } from './QrModal.jsx';
 import { IconClose, IconMinus, IconHeart, IconHeartFill, IconDownload, IconQr, IconCamera, IconSwitch, IconSpark } from './Icons.jsx';
 import { freeTryOn, vtonSupports } from '../lib/vton.js';
 import { garmentForAi } from '../lib/tryon-engine.js';
 import AiProgress, { Compare } from './AiProgress.jsx';
-import { useLiveAI, LiveLayer, LiveSettings, LiveButton, useGarmentDrop, DropPill } from './LiveAI.jsx';
+import { useLiveAI, LiveLayer, LiveSettings, LiveButton, useGarmentDrop, DropPill, useAiLook, AiLookLayer } from './LiveAI.jsx';
 
 /**
  * Плавающее окно виртуальной примерки поверх страницы товара (в стиле Try-On окна интернет-магазинов).
@@ -42,6 +42,8 @@ export default function TryOnWidget({ product: pageProduct, color: pageColor, on
   const product = (picked && picked.product) || pageProduct;
   const color = (picked && picked.color) || pageColor;
   const liveAI = useLiveAI({ engineRef: engine, facing: 'user' });
+  const aiLook = useAiLook({ engineRef: engine });
+  useEffect(() => { aiLook.stop(); }, [product.id, color.id, custom]); // AI-образ — только для своей вещи
   const garmentNow = () => (custom ? { custom } : { product, color });
   const dropZone = useGarmentDrop({ onProduct: (p, c) => { setCustom(null); setPicked({ product: p, color: c }); }, onCustom: (g) => setCustom(g) });
   const drag = useRef(null);
@@ -115,17 +117,18 @@ export default function TryOnWidget({ product: pageProduct, color: pageColor, on
     if (!serverAi && !custom && !vtonSupports(product)) { toast(t('vton.onlyTops'), 'error'); return; }
     setAiBusy(true);
     try {
+      const facing = engine.current.facing;
       const personImage = engine.current.rawFrame();
       setAiShot(personImage);
       const s = sessionRef.current || (sessionRef.current = await post('/api/tryon/sessions', { productId: product.id, colorId: color.id }));
       if (serverAi) {
         const r = await post(`/api/m/${s.token}/ai`, { personImage, garmentImage: await garmentForAi(product, color), productId: product.id, colorId: color.id });
-        setShot({ ...r, before: personImage, kind: 'ai' });
+        setShot({ ...r, before: personImage, kind: 'ai', facing });
       } else {
         const r = await freeTryOn({ personSrc: personImage, product, color, custom, onStatus: setAiStage });
         let saved = {};
         if (!r.remote) { try { saved = await post(`/api/m/${s.token}/results`, { image: r.image, productId: product.id, colorId: color.id }); } catch { /* показываем и без сохранения */ } }
-        setShot({ ...saved, image: r.image, before: r.before, kind: 'ai' });
+        setShot({ ...saved, image: r.image, before: r.before, kind: 'ai', facing, model: r.model, remote: r.remote });
       }
     } catch (e) { toast(errText(e), 'error'); } finally { setAiBusy(false); setAiStage(null); setAiShot(null); }
   };
@@ -166,9 +169,10 @@ export default function TryOnWidget({ product: pageProduct, color: pageColor, on
             </div>
           )}
           {cam.ok && <span className="tow-time">{mm}:{ss}</span>}
-          {cam.ok && !liveAI.live && <LiveButton className="tow-live" ai={liveAI} garment={garmentNow} />}
+          {cam.ok && !liveAI.live && !aiLook.look && <LiveButton className="tow-live" ai={liveAI} look={aiLook} garment={garmentNow} />}
+          {!liveAI.live && <AiLookLayer look={aiLook} ai={liveAI} garment={garmentNow} />}
           {cam.ok && <DropPill drop={dropZone} />}
-          {revealed && hint && !liveAI.live && <span className="tow-hint">{hint}</span>}
+          {revealed && hint && !liveAI.live && !aiLook.look && <span className="tow-hint">{hint}</span>}
           <div className="tow-side">
             <button onClick={() => setMode(mode === 'big' ? 'normal' : 'big')} aria-label={t('tow.expand')} title={t('tow.expand')}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><path d={mode === 'big' ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5' : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'} /></svg>
@@ -186,11 +190,14 @@ export default function TryOnWidget({ product: pageProduct, color: pageColor, on
             <div className={`tow-shot ${shot.kind === 'ai' ? 'is-ai' : ''}`}>
               {shot.before ? <Compare before={shot.before} after={shot.image} /> : <img src={shot.image} alt="" />}
               <button onClick={() => setShot(null)} aria-label={t('common.close')}><IconClose size={14} /></button>
+              {shot.facing && !shot.remote && ['top', 'dress'].includes(GROUP[custom ? custom.type : product.type]) && (
+                <button className="look-animate" onClick={() => { aiLook.apply(shot.image, shot.facing, { before: shot.before, model: shot.model }); setShot(null); }}><IconSpark size={14} /> {t('look.animate')}</button>
+              )}
             </div>
           )}
         </div>
       )}
       {qr && <QrModal product={product} colorId={color.id} onClose={() => setQr(false)} />}
-      <LiveSettings ai={liveAI} onReady={() => liveAI.start(garmentNow())} />
+      <LiveSettings ai={liveAI} onReady={() => { aiLook.stop(); liveAI.start(garmentNow()); }} onFree={() => aiLook.start(garmentNow(), { onPhoto: genAi })} />
     </div>, document.body);
 }
