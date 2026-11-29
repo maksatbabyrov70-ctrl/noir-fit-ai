@@ -116,6 +116,26 @@ function averageTone(canvas) {
   } catch { return null; }
 }
 
+/** Быстрое размытие маленькой карты (box blur по строкам и столбцам) */
+function boxBlur(src, w, h, r) {
+  const tmp = new Float32Array(src.length), out = new Float32Array(src.length);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let s = 0, n = 0;
+      for (let k = -r; k <= r; k++) { const xx = x + k; if (xx >= 0 && xx < w) { s += src[y * w + xx]; n++; } }
+      tmp[y * w + x] = s / n;
+    }
+  }
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let s = 0, n = 0;
+      for (let k = -r; k <= r; k++) { const yy = y + k; if (yy >= 0 && yy < h) { s += tmp[yy * w + x]; n++; } }
+      out[y * w + x] = s / n;
+    }
+  }
+  return out;
+}
+
 export class CameraError extends Error { constructor(code) { super(code); this.code = code; } }
 
 const mpPromises = {};
@@ -148,11 +168,16 @@ async function loadMediaPipe(mode = 'VIDEO') {
 }
 
 const segPromises = {};
-/** Нейросеть «где одежда, где кожа» (selfie multiclass). CPU: на iOS Safari с GPU у неё путаются классы. */
-export async function loadSegmenter(mode = 'VIDEO') {
+/**
+ * Нейросеть «где одежда, где кожа» (selfie multiclass).
+ * Для живого видео — GPU (быстро); на iOS Safari с GPU у этой модели сдвигаются номера классов,
+ * поэтому номера сверяются по лицу (см. calibrateSeg). Для фото — CPU (один кадр, важна точность).
+ */
+export async function loadSegmenter(mode = 'VIDEO', delegate = 'CPU') {
   if (typeof window !== 'undefined' && window.__NOIR_TEST_SEGMENTER) return window.__NOIR_TEST_SEGMENTER;
-  if (segPromises[mode]) return segPromises[mode];
-  segPromises[mode] = (async () => {
+  const key = mode + delegate;
+  if (segPromises[key]) return segPromises[key];
+  segPromises[key] = (async () => {
     let lastErr;
     for (const v of MP_VERSIONS) {
       const base = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${v}`;
@@ -160,15 +185,15 @@ export async function loadSegmenter(mode = 'VIDEO') {
         const mod = await import(/* webpackIgnore: true */ `${base}/vision_bundle.mjs`);
         const fileset = await mod.FilesetResolver.forVisionTasks(`${base}/wasm`);
         return await mod.ImageSegmenter.createFromOptions(fileset, {
-          baseOptions: { modelAssetPath: SEG_MODEL_URL, delegate: 'CPU' },
+          baseOptions: { modelAssetPath: SEG_MODEL_URL, delegate },
           runningMode: mode, outputCategoryMask: true, outputConfidenceMasks: false,
         });
       } catch (e) { lastErr = e; }
     }
-    segPromises[mode] = null;
+    segPromises[key] = null;
     throw lastErr || new Error('SEG_FAILED');
   })();
-  return segPromises[mode];
+  return segPromises[key];
 }
 
 export function loadImage(src) {
@@ -215,7 +240,7 @@ export class TryOnEngine {
     try {
       this.landmarker = window.__NOIR_TEST_LANDMARKER || await loadMediaPipe();
       // вторая нейросеть (одежда/кожа) грузится в фоне; пока её нет — обычная посадка
-      if (!this.segmenter) loadSegmenter('VIDEO').then((sg) => { this.segmenter = sg; }).catch(() => { this.segmenter = null; });
+      if (!this.segmenter) this.useSegmenter('GPU');
       this.onStatus({ model: true });
     } catch (e) {
       this.onStatus({ model: false, modelError: e.code || 'MODEL_FAILED' });
@@ -250,7 +275,7 @@ export class TryOnEngine {
   /** Геометрия «cover» видео внутри холста */
   layout() {
     const c = this.canvas, v = this.video;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const dpr = Math.min(this.maxDpr || 1.25, window.devicePixelRatio || 1);
     const w = Math.round(c.clientWidth * dpr), h = Math.round(c.clientHeight * dpr);
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
     const vw = v.videoWidth || 1, vh = v.videoHeight || 1;
@@ -291,7 +316,7 @@ export class TryOnEngine {
     if (this.landmarker && v.currentTime !== this.lastTs) {
       this.lastTs = v.currentTime;
       let res;
-      try { res = this.landmarker.detectForVideo(v, performance.now()); } catch { res = null; }
+      try { res = this.landmarker.detectForVideo(this.poseFrame(v), performance.now()); } catch { res = null; }
       const lm = res && res.landmarks && res.landmarks[0];
       if (res && res.segmentationMasks && res.segmentationMasks[0]) {
         const mask = res.segmentationMasks[0];
@@ -542,20 +567,57 @@ export class TryOnEngine {
     const w = Math.max(1, Math.round(vw * k)), h = Math.max(1, Math.round(vh * k));
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
     c.getContext('2d').drawImage(src, 0, 0, w, h);
-    const handle = (r) => { const m = r && r.categoryMask; if (m) this.updateSeg(m); };
+    const handle = (r) => { const m = r && r.categoryMask; if (m) this.updateSeg(m, still ? null : this.smooth); };
     try {
       if (still) this.segmenter.segment(c, handle);
       else this.segmenter.segmentForVideo(c, (this.segTs = Math.max((this.segTs || 0) + 1, performance.now())), handle);
     } catch { /* кадр пропущен */ }
     const ms = performance.now() - t0;
-    this.segEvery = Math.max(1, Math.min(4, Math.round(ms / 14)));
+    this.segEvery = Math.max(2, Math.min(5, Math.round(ms / 12)));
   }
 
-  updateSeg(m) {
+  /** Включить нейросеть одежды: сначала GPU, при неудаче — CPU */
+  useSegmenter(delegate) {
+    loadSegmenter('VIDEO', delegate).then((sg) => {
+      this.segmenter = sg; this.segDelegate = sg === (typeof window !== 'undefined' && window.__NOIR_TEST_SEGMENTER) ? 'TEST' : delegate;
+      this.segMap = null; this.segTries = 0;
+    }).catch(() => { if (delegate === 'GPU') this.useSegmenter('CPU'); else this.segmenter = null; });
+  }
+
+  /**
+   * Сверка номеров классов по лицу: в точке носа должна быть «кожа лица» (3).
+   * На iOS Safari с GPU приходит сдвиг 1→кожа, 2→лицо, 3→одежда, 4→волосы — его и исправляем.
+   */
+  calibrateSeg(arr, w, h, lm) {
+    if (!lm || !lm[0] || lm[0].visibility < 0.5) return;
+    const at = (p) => arr[Math.min(h - 1, Math.max(0, Math.round(p.y * h))) * w + Math.min(w - 1, Math.max(0, Math.round(p.x * w)))];
+    const nose = at(lm[0]);
+    const chest = lm[11] && lm[12] ? at({ x: (lm[11].x + lm[12].x) / 2, y: (lm[11].y + lm[12].y) / 2 + Math.abs(lm[11].x - lm[12].x) * 0.35 }) : -1;
+    const ID = [0, 1, 2, 3, 4, 5], SHIFT = [0, 2, 3, 4, 1, 5];
+    if (nose === 3 && chest !== 3) this.segMap = ID;
+    else if (nose === 2 && chest !== 2) this.segMap = SHIFT;
+    else if (++this.segTries > 20) { this.segmenter = null; this.useSegmenter('CPU'); }
+  }
+
+  /** Кадр для нейросети фигуры: уменьшенная копия (точки те же, маска фигуры в разы меньше) */
+  poseFrame(v) {
+    const vw = v.videoWidth || v.width, vh = v.videoHeight || v.height;
+    if (!vw || Math.max(vw, vh) <= 480) return v;
+    const c = this.poseIn || (this.poseIn = document.createElement('canvas'));
+    const k = 480 / Math.max(vw, vh);
+    const w = Math.round(vw * k), h = Math.round(vh * k);
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    c.getContext('2d').drawImage(v, 0, 0, w, h);
+    return c;
+  }
+
+  updateSeg(m, lm = null) {
     let arr;
     try { arr = m.getAsUint8Array(); } catch { return; }
     const w = m.width, h = m.height;
     if (!arr || arr.length < w * h) return;
+    if (this.segDelegate === 'GPU' && !this.segMap) { this.calibrateSeg(arr, w, h, lm); return; }
+    const map = this.segMap || null;
     if (!this.clothesC) { this.clothesC = document.createElement('canvas'); this.skinC = document.createElement('canvas'); }
     if (this.clothesC.width !== w || this.clothesC.height !== h) {
       for (const c of [this.clothesC, this.skinC]) { c.width = w; c.height = h; }
@@ -571,7 +633,8 @@ export class TryOnEngine {
     const scale = max > 6 ? 5 / 255 : 1;
     const cd = this.clothesImg.data, sd = this.skinImg.data;
     for (let i = 0; i < w * h; i++) {
-      const cls = scale === 1 ? arr[i] : Math.round(arr[i] * scale);
+      const raw = scale === 1 ? arr[i] : Math.round(arr[i] * scale);
+      const cls = map ? map[raw] : raw;
       cd[i * 4 + 3] = cls === SEG.clothes ? 255 : 0;
       sd[i * 4 + 3] = cls === SEG.skin ? 255 : 0;
     }
@@ -594,9 +657,9 @@ export class TryOnEngine {
       const [c, x] = mk(key);
       x.drawImage(zc, 0, 0);
       if (cut) { x.globalCompositeOperation = 'destination-out'; x.fillStyle = '#fff'; cut(x); }
-      x.globalCompositeOperation = 'destination-in'; x.filter = 'blur(1.2px)';
+      x.globalCompositeOperation = 'destination-in';
       this.drawVideoSpace(x, maskC, g);
-      x.filter = 'none'; x.globalCompositeOperation = 'source-over';
+      x.globalCompositeOperation = 'source-over';
       return c;
     };
     const rcC = part('rcC', this.clothesC, null);
@@ -606,70 +669,122 @@ export class TryOnEngine {
     return { rcC, rcS, rcU };
   }
 
+  /**
+   * Свет кадра в крошечном разрешении (≈1/10 экрана): уменьшение + плавное увеличение = сильное размытие
+   * почти бесплатно (без медленных фильтров canvas). Узор своей одежды пропадает, крупный свет остаётся.
+   */
+  lumTiny(g) {
+    // ~28 точек по ширине: свет размывается примерно на 1/9 кадра — узор одежды исчезает, объём остаётся
+    const tw = 28, th = Math.max(8, Math.round(28 * g.h / g.w));
+    const mid = this.midC || (this.midC = document.createElement('canvas'));
+    const mw = Math.max(16, Math.round(g.w / 3)), mh = Math.max(16, Math.round(g.h / 3));
+    if (mid.width !== mw || mid.height !== mh) { mid.width = mw; mid.height = mh; }
+    const m = mid.getContext('2d');
+    m.setTransform(1, 0, 0, 1, 0, 0); m.clearRect(0, 0, mw, mh);
+    m.save(); m.scale(mw / g.w, mh / g.h); this.drawVideoSpace(m, this.video, g); m.restore();
+    const tc = this.tinyC || (this.tinyC = document.createElement('canvas'));
+    if (tc.width !== tw || tc.height !== th) { tc.width = tw; tc.height = th; }
+    const t = tc.getContext('2d', { willReadFrequently: true });
+    t.clearRect(0, 0, tw, th); t.drawImage(mid, 0, 0, tw, th);
+    const d = t.getImageData(0, 0, tw, th).data;
+    const n = tw * th, lum = new Float32Array(n);
+    for (let i = 0; i < n; i++) lum[i] = (0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2]) / 255;
+    return { tw, th, lum: boxBlur(lum, tw, th, 1) };
+  }
+
+  /** Маски областей в крошечном разрешении одним чтением: R — одежда, G — кожа */
+  regionsTiny(rcC, rcS, tw, th) {
+    const mc = this.maskTinyC || (this.maskTinyC = document.createElement('canvas'));
+    const mc2 = this.maskTinyC2 || (this.maskTinyC2 = document.createElement('canvas'));
+    for (const c of [mc, mc2]) if (c.width !== tw || c.height !== th) { c.width = tw; c.height = th; }
+    const x = mc.getContext('2d', { willReadFrequently: true }), y = mc2.getContext('2d');
+    x.globalCompositeOperation = 'source-over'; x.clearRect(0, 0, tw, th); x.drawImage(rcC, 0, 0, tw, th);
+    x.globalCompositeOperation = 'source-in'; x.fillStyle = '#ff0000'; x.fillRect(0, 0, tw, th);
+    y.globalCompositeOperation = 'source-over'; y.clearRect(0, 0, tw, th); y.drawImage(rcS, 0, 0, tw, th);
+    y.globalCompositeOperation = 'source-in'; y.fillStyle = '#00ff00'; y.fillRect(0, 0, tw, th);
+    x.globalCompositeOperation = 'lighter'; x.drawImage(mc2, 0, 0);
+    x.globalCompositeOperation = 'source-over';
+    const d = x.getImageData(0, 0, tw, th).data;
+    const n = tw * th, aC = new Float32Array(n), aS = new Float32Array(n), aU = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const al = d[i * 4 + 3] / 255;
+      aC[i] = (d[i * 4] / 255) * al; aS[i] = (d[i * 4 + 1] / 255) * al;
+      aU[i] = Math.min(1, aC[i] + aS[i]);
+    }
+    return { aC, aS, aU };
+  }
+
   /** Перекраска области (одежда или кожа) в цвет вещи + детали поверх всей вещи */
   paintRegions(g, hex, { rcC, rcS, rcU }, key, details) {
-    let light = 0.5;
-    // карта объёма по общему силуэту вещи (одежда + кожа под ней)
-    const rim = this.rimC || (this.rimC = document.createElement('canvas'));
-    if (rim.width !== g.w || rim.height !== g.h) { rim.width = g.w; rim.height = g.h; }
-    const r = rim.getContext('2d');
-    r.setTransform(1, 0, 0, 1, 0, 0); r.globalCompositeOperation = 'source-over'; r.globalAlpha = 1; r.filter = 'none';
-    r.fillStyle = '#7a7a7a'; r.fillRect(0, 0, g.w, g.h);
-    r.globalAlpha = 0.62; r.filter = `blur(${Math.max(4, Math.round(g.w / 28))}px) brightness(10)`;
-    r.drawImage(rcU, 0, 0);
-    r.filter = 'none'; r.globalAlpha = 1;
-    for (const [rc, k] of [[rcC, key + 'C'], [rcS, key + 'S']]) {
-      const r = this.tintLayer(g, hex, rc, k);
-      light = r.light;
-      this.finishRegion(r.lctx, rc);
+    const lumOf = (h) => { const v = parseInt(h.slice(1), 16); return (0.299 * (v >> 16 & 255) + 0.587 * (v >> 8 & 255) + 0.114 * (v & 255)) / 255; };
+    const L0 = lumOf(hex);
+    const { tw, th, lum } = this.lumTiny(g);
+    const { aC, aS, aU } = this.regionsTiny(rcC, rcS, tw, th);
+    // объём ткани: к краям общего силуэта вещи мягко темнеет
+    const rim = boxBlur(boxBlur(aU, tw, th, 2), tw, th, 2);
+    this.tint = this.tint || {};
+    const oc = this.tinyOut || (this.tinyOut = document.createElement('canvas'));
+    if (oc.width !== tw || oc.height !== th) { oc.width = tw; oc.height = th; this.tinyImg = null; }
+    const octx = oc.getContext('2d');
+    if (!this.tinyImg) this.tinyImg = octx.createImageData(tw, th);
+    const od = this.tinyImg.data;
+    for (const [rc, a, k] of [[rcC, aC, key + 'C'], [rcS, aS, key + 'S']]) {
+      let sum = 0, ws = 0;
+      for (let i = 0; i < a.length; i++) { sum += lum[i] * a[i]; ws += a[i]; }
+      if (ws < 1.5) continue; // этой области нет в кадре
+      const avg = sum / ws;
+      const target = Math.max(0.06, L0 * 0.95);
+      const avgC = 0.5 + (avg - 0.5) * 0.55;
+      const st = this.tint[k] || (this.tint[k] = {});
+      const gain = Math.min(6, Math.max(0.1, target / Math.max(0.04, avgC)));
+      st.gain = st.gain && st.hex === hex ? st.gain + (gain - st.gain) * 0.25 : gain; // плавно, без мерцания
+      st.hex = hex;
+      const reached = Math.min(1, avgC * st.gain);
+      const lift = reached < target ? Math.min(0.9, (target - reached) / Math.max(0.05, 1 - reached)) : 0;
+      for (let i = 0; i < lum.length; i++) {
+        let v = (0.5 + (lum[i] - 0.5) * 0.55) * st.gain;
+        if (v > 1) v = 1;
+        v = 1 - (1 - v) * (1 - lift);
+        v *= 0.55 + 0.45 * Math.min(1, rim[i] * 1.15);
+        const b = v <= 0 ? 0 : v >= 1 ? 255 : v * 255;
+        od[i * 4] = b; od[i * 4 + 1] = b; od[i * 4 + 2] = b; od[i * 4 + 3] = 255;
+      }
+      octx.putImageData(this.tinyImg, 0, 0);
+      const [lctx] = this.layers(g);
+      lctx.setTransform(1, 0, 0, 1, 0, 0); lctx.globalCompositeOperation = 'source-over'; lctx.globalAlpha = 1; lctx.filter = 'none';
+      lctx.clearRect(0, 0, g.w, g.h);
+      lctx.imageSmoothingEnabled = true; lctx.imageSmoothingQuality = 'high';
+      lctx.drawImage(oc, 0, 0, g.w, g.h);
+      if (this.fullRes) {
+        // на фото — немного настоящих складок поверх (один кадр, можно не экономить)
+        lctx.save(); lctx.globalAlpha = k.endsWith('S') ? 0.08 : 0.13;
+        lctx.filter = `grayscale(1) blur(${Math.max(1, Math.round(g.w / 500))}px) contrast(0.55) brightness(${st.gain.toFixed(2)})`;
+        this.drawVideoSpace(lctx, this.video, g); lctx.restore();
+      }
+      lctx.save(); lctx.globalCompositeOperation = 'color'; lctx.fillStyle = hex; lctx.fillRect(0, 0, g.w, g.h); lctx.restore();
+      this.finishRegion(lctx, rc);
     }
     if (details) {
       const [lctx] = this.layers(g);
       lctx.setTransform(1, 0, 0, 1, 0, 0); lctx.globalCompositeOperation = 'source-over'; lctx.globalAlpha = 1; lctx.filter = 'none';
       lctx.clearRect(0, 0, g.w, g.h);
-      details(lctx, light);
+      details(lctx, L0);
       this.finishRegion(lctx, rcU);
     }
+    this.lastLum = { tw, th, lum };
   }
 
-  /** Свет и складки с кадра + цвет вещи (как перекраска ткани) */
-  tintLayer(g, hex, rc, key) {
-    const lum = (h) => { const v = parseInt(h.slice(1), 16); return (0.299 * (v >> 16 & 255) + 0.587 * (v >> 8 & 255) + 0.114 * (v & 255)) / 255; };
-    const L0 = lum(hex);
-    this.tint = this.tint || {};
-    const st = this.tint[key] || (this.tint[key] = { tick: 0 });
-    st.tick++;
-    if (!st.gain || st.hex !== hex || st.tick % 12 === 1) {
-      const sc = this.sampleC || (this.sampleC = document.createElement('canvas'));
-      sc.width = 48; sc.height = 48;
-      const x = sc.getContext('2d', { willReadFrequently: true });
-      x.globalCompositeOperation = 'source-over'; x.clearRect(0, 0, 48, 48);
-      x.save(); x.scale(48 / g.w, 48 / g.h); this.drawVideoSpace(x, this.video, g); x.restore();
-      x.globalCompositeOperation = 'destination-in'; x.drawImage(rc, 0, 0, 48, 48);
-      const px = x.getImageData(0, 0, 48, 48).data;
-      let sum = 0, ws = 0;
-      for (let i = 0; i < px.length; i += 4) { const a = px[i + 3] / 255; if (a > 0.3) { sum += a * (0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2]) / 255; ws += a; } }
-      const avg = ws > 3 ? sum / ws : 0.35;
-      const target = Math.max(0.06, L0 * 0.95);
-      const avgC = 0.5 + (avg - 0.5) * 0.55; // после сжатия контраста (см. ниже)
-      st.gain = Math.min(6, Math.max(0.1, target / Math.max(0.04, avgC)));
-      const reached = Math.min(1, avgC * st.gain);
-      st.lift = reached < target ? Math.min(0.9, (target - reached) / Math.max(0.05, 1 - reached)) : 0;
-      st.hex = hex;
-    }
-    const [lctx] = this.layers(g);
-    lctx.setTransform(1, 0, 0, 1, 0, 0); lctx.globalCompositeOperation = 'source-over'; lctx.globalAlpha = 1; lctx.filter = 'none';
-    lctx.clearRect(0, 0, g.w, g.h);
-    // свет: сильно размытый кадр (крупные тени и объём) + немного деталей (складки);
-    // так узор вашей одежды (полоски, облака, надписи) почти не проступает сквозь новую вещь
-    const big = Math.max(8, Math.round(g.w / 14)), small = Math.max(1, Math.round(g.w / 500));
-    lctx.save(); lctx.filter = `grayscale(1) blur(${big}px) contrast(0.55) brightness(${st.gain.toFixed(2)})`; this.drawVideoSpace(lctx, this.video, g); lctx.restore();
-    lctx.save(); lctx.globalAlpha = key.endsWith('S') ? 0.08 : 0.13; lctx.filter = `grayscale(1) blur(${small}px) contrast(0.55) brightness(${st.gain.toFixed(2)})`; this.drawVideoSpace(lctx, this.video, g); lctx.restore();
-    if (st.lift > 0) { lctx.save(); lctx.globalCompositeOperation = 'screen'; lctx.globalAlpha = st.lift; lctx.fillStyle = '#fff'; lctx.fillRect(0, 0, g.w, g.h); lctx.restore(); }
-    lctx.save(); lctx.globalCompositeOperation = 'color'; lctx.fillStyle = hex; lctx.fillRect(0, 0, g.w, g.h); lctx.restore();
-    // объём ткани: к краям силуэта вещь мягко темнеет, как настоящая
-    if (this.rimC) { lctx.save(); lctx.globalCompositeOperation = 'multiply'; lctx.drawImage(this.rimC, 0, 0); lctx.restore(); }
-    return { lctx, light: L0 };
+  /** Серый «свет кадра» в крошечном разрешении по формуле (для мягкой тени поверх фото-вещи и подошвы) */
+  tinyShade(fn) {
+    const L = this.lastLum;
+    if (!L) return null;
+    const c = this.shadeTiny || (this.shadeTiny = document.createElement('canvas'));
+    if (c.width !== L.tw || c.height !== L.th) { c.width = L.tw; c.height = L.th; }
+    const x = c.getContext('2d');
+    const im = x.createImageData(L.tw, L.th);
+    for (let i = 0; i < L.lum.length; i++) { const b = Math.max(0, Math.min(255, fn(L.lum[i]) * 255)); im.data[i * 4] = b; im.data[i * 4 + 1] = b; im.data[i * 4 + 2] = b; im.data[i * 4 + 3] = 255; }
+    x.putImageData(im, 0, 0);
+    return c;
   }
 
   finishRegion(lctx, rc) {
@@ -814,16 +929,15 @@ export class TryOnEngine {
     lctx.clearRect(0, 0, g.w, g.h);
     this.drawPhotoTop(lctx, P, { A, B, u, n, sw, torso, hem, long });
     // только на человеке: силуэт из нейросети фигуры
-    lctx.save(); lctx.globalCompositeOperation = 'destination-in'; lctx.filter = 'blur(1px)';
+    lctx.save(); lctx.globalCompositeOperation = 'destination-in';
     this.drawVideoSpace(lctx, this.maskAt ? this.maskCanvas : this.unionMask(g), g);
     lctx.restore();
-    // мягкий свет с кадра (сильно размытый — без узора старой одежды)
+    // мягкий свет с кадра (крошечная карта света, без узора старой одежды)
     sctx.setTransform(1, 0, 0, 1, 0, 0); sctx.globalCompositeOperation = 'source-over'; sctx.globalAlpha = 1; sctx.filter = 'none';
     sctx.clearRect(0, 0, g.w, g.h);
     sctx.drawImage(this.layer, 0, 0);
-    sctx.save(); sctx.globalCompositeOperation = 'multiply'; sctx.globalAlpha = 0.22;
-    sctx.filter = `grayscale(1) blur(${Math.max(5, Math.round(g.w / 40))}px) brightness(1.35)`;
-    this.drawVideoSpace(sctx, this.video, g); sctx.restore();
+    const shade = this.tinyShade((l) => (0.5 + (l - 0.5) * 0.55) * 1.35);
+    if (shade) { sctx.save(); sctx.globalCompositeOperation = 'multiply'; sctx.globalAlpha = 0.22; sctx.imageSmoothingEnabled = true; sctx.drawImage(shade, 0, 0, g.w, g.h); sctx.restore(); }
     sctx.save(); sctx.globalCompositeOperation = 'destination-in'; sctx.drawImage(this.layer, 0, 0); sctx.restore();
     const o = this.outSize;
     if (o && (o.w !== g.w || o.h !== g.h)) this.ctx.drawImage(this.shadeC, 0, 0, o.w, o.h); else this.ctx.drawImage(this.shadeC, 0, 0);
@@ -880,9 +994,8 @@ export class TryOnEngine {
     });
     // только то, что на самом деле нога/обувь человека
     rctx.globalCompositeOperation = 'destination-in';
-    rctx.filter = 'blur(1.5px)';
     this.drawVideoSpace(rctx, this.maskCanvas, g);
-    rctx.filter = 'none'; rctx.globalCompositeOperation = 'source-over';
+    rctx.globalCompositeOperation = 'source-over';
 
     // яркость своих ботинок (раз в 12 кадров) → во сколько раз осветлить/затемнить
     this.shoeTick = (this.shoeTick || 0) + 1;
@@ -907,7 +1020,14 @@ export class TryOnEngine {
     // верх: свет с кадра + цвет модели
     lctx.setTransform(1, 0, 0, 1, 0, 0); lctx.clearRect(0, 0, g.w, g.h);
     lctx.globalCompositeOperation = 'source-over'; lctx.globalAlpha = 1;
-    lctx.save(); lctx.filter = `grayscale(1) brightness(${this.shoeGain.toFixed(2)}) contrast(1.12)`; this.drawVideoSpace(lctx, this.video, g); lctx.restore();
+    // серый кадр и яркость — режимами наложения (быстро на телефоне, без фильтров canvas)
+    this.drawVideoSpace(lctx, this.video, g);
+    lctx.save(); lctx.globalCompositeOperation = 'saturation'; lctx.fillStyle = '#808080'; lctx.fillRect(0, 0, g.w, g.h); lctx.restore();
+    const gain = this.shoeGain;
+    lctx.save();
+    if (gain < 1) { lctx.globalCompositeOperation = 'multiply'; const v = Math.round(gain * 255); lctx.fillStyle = `rgb(${v},${v},${v})`; }
+    else { lctx.globalCompositeOperation = 'color-dodge'; const v = Math.round(Math.min(0.97, 1 - 1 / gain) * 255); lctx.fillStyle = `rgb(${v},${v},${v})`; }
+    lctx.fillRect(0, 0, g.w, g.h); lctx.restore();
     if (this.shoeLift > 0) { lctx.save(); lctx.globalCompositeOperation = 'screen'; lctx.globalAlpha = this.shoeLift; lctx.fillStyle = '#ffffff'; lctx.fillRect(0, 0, g.w, g.h); lctx.restore(); }
     lctx.save(); lctx.globalCompositeOperation = 'color'; lctx.fillStyle = hex; lctx.fillRect(0, 0, g.w, g.h); lctx.restore();
     // подошва
@@ -923,8 +1043,9 @@ export class TryOnEngine {
       lctx.clip(path);
       lctx.globalAlpha = 0.92; lctx.fillStyle = soleHex; lctx.fillRect(0, 0, g.w, g.h);
       // свет и тень пола только на подошве
-      lctx.globalAlpha = 0.25; lctx.globalCompositeOperation = 'multiply'; lctx.filter = 'grayscale(1) blur(2px) brightness(1.6)';
+      lctx.globalAlpha = 0.25; lctx.globalCompositeOperation = 'multiply';
       this.drawVideoSpace(lctx, this.video, g);
+      lctx.globalCompositeOperation = 'saturation'; lctx.globalAlpha = 1; lctx.fillStyle = '#808080'; lctx.fillRect(0, 0, g.w, g.h);
       lctx.restore();
     }
     lctx.globalCompositeOperation = 'destination-in';
