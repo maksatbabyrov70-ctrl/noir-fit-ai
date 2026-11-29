@@ -31,5 +31,28 @@ NOIR FIT AI — официальные фото товаров
 [нет]   wrangler-icons-denim-jacket.jpg   — Джинсовая куртка Wrangler Icons
 [есть]  prada-re-nylon-belted-jacket.jpg   — Куртка Prada Re-Nylon с ремнём
 [нет]   zara-faux-leather-biker-jacket.jpg   — Куртка-косуха Zara из эко-кожи
-[нет]   nike-test-tee.jpg   — Футболка Nike Test
-[нет]   nike-test-tee-mx27yytc.jpg   — Футболка Nike Test
+[нет]   nike-sportswear-phoenix-fleece-oversized-hoodie.jpg   — Женское худи Nike Sportswear Phoenix Fleece оверсайз
+[нет]   nike-sportswear-club-fleece-hoodie-women.jpg   — Женское худи Nike Sportswear Club Fleece
+[нет]   adidas-adicolor-essentials-fleece-hoodie-women.jpg   — Женское худи adidas Adicolor Essentials Fleece
+[нет]   champion-reverse-weave-hoodie-women.jpg   — Женское худи Champion Reverse Weave
+[нет]   h-and-m-oversized-hoodie.jpg   — Худи H&M оверсайз
+[нет]   uniqlo-sweat-full-zip-hoodie-women.jpg   — Женское худи на молнии UNIQLO Sweat
+[нет]   zara-soft-knit-sweater.jpg   — Мягкий вязаный свитер Zara
+[нет]   zara-cable-knit-sweater.jpg   — Свитер Zara с косами
+[нет]   uniqlo-souffle-yarn-crew-neck-sweater.jpg   — Свитер UNIQLO Souffle Yarn с круглым вырезом
+[нет]   h-and-m-rib-knit-turtleneck-sweater.jpg   — Водолазка H&M в рубчик
+[нет]   levis-the-perfect-tee.jpg   — Женская футболка Levi's The Perfect Tee
+[нет]   h-and-m-fitted-cotton-t-shirt.jpg   — Женская приталенная футболка H&M
+[нет]   levis-501-original-jeans-women.jpg   — Женские джинсы Levi's 501 Original
+[нет]   zara-wide-leg-high-waist-jeans.jpg   — Широкие джинсы Zara с высокой посадкой
+[нет]   levis-original-trucker-jacket-women.jpg   — Женская джинсовая куртка Levi's Original Trucker
+[нет]   the-north-face-1996-retro-nuptse-jacket-women.jpg   — Женский пуховик The North Face 1996 Retro Nuptse
+[нет]   carhartt-wip-hooded-chase-sweat.jpg   — Худи Carhartt WIP Hooded Chase
+[нет]   the-north-face-drew-peak-hoodie.jpg   — Худи The North Face Drew Peak
+[нет]   nike-sportswear-club-fleece-pullover-hoodie.jpg   — Худи Nike Sportswear Club Fleece
+[нет]   h-and-m-relaxed-fit-hoodie.jpg   — Худи H&M Relaxed Fit
+[нет]   champion-reverse-weave-crewneck-sweatshirt.jpg   — Свитшот Champion Reverse Weave
+[нет]   zara-textured-knit-sweater.jpg   — Фактурный свитер Zara
+[нет]   uniqlo-extra-fine-merino-crew-neck-sweater.jpg   — Свитер UNIQLO Extra Fine Merino
+[нет]   levis-battery-crewneck-sweater.jpg   — Свитер Levi's Battery
+[нет]   h-and-m-regular-fit-fine-knit-jumper.jpg   — Джемпер H&M тонкой вязки

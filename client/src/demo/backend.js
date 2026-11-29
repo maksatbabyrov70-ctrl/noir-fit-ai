@@ -7,7 +7,7 @@ import seed from '../../../server/seed-data.js';
 import garments from '../../../server/lib/garments.js';
 import qr from '../../../server/lib/qr.js';
 
-const KEY = 'noir_demo_db_v4_' + ((typeof window !== 'undefined' && window.__NOIR_PHOTOS_SIG) || '0');
+const KEY = 'noir_demo_db_v4_c' + seed.CATALOG_VERSION + '_' + ((typeof window !== 'undefined' && window.__NOIR_PHOTOS_SIG) || '0'); // новый каталог — новая база
 const now = () => new Date().toISOString().replace('T', ' ').slice(0, 19);
 const slugify = (s) => String(s).toLowerCase().replace(/'/g, '').replace(/&/g, '-and-').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const rnd = (n = 12) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789'[b % 57]).join('');
@@ -130,6 +130,8 @@ function search(all, q) {
   });
   const sorters = { popular: (a, b) => b.popularity - a.popularity, new: (a, b) => (b.isNew - a.isNew) || b.id - a.id, price_asc: (a, b) => a.price - b.price, price_desc: (a, b) => b.price - a.price };
   items.sort(sorters[q.sort] || sorters.popular);
+  // «Женщинам»/«Мужчинам»: сначала вещи именно для них, унисекс (кеды и т. п.) — после
+  if ((f.gender === 'men' || f.gender === 'women') && !String(q.sort || '').startsWith('price')) items.sort((a, b) => (b.gender === f.gender) - (a.gender === f.gender));
   const total = items.length, limit = Math.min(60, Math.max(1, num(q.limit) || 24)), page = Math.max(1, num(q.page) || 1);
   items = items.slice((page - 1) * limit, page * limit);
   return { items: items.map(card), total, page, pages: Math.max(1, Math.ceil(total / limit)) };

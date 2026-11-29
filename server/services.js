@@ -81,6 +81,8 @@ function searchProducts(all, q) {
     price_desc: (a, b) => b.price - a.price,
   };
   items.sort(sorters[q.sort] || sorters.popular);
+  // «Женщинам»/«Мужчинам»: сначала вещи именно для них, унисекс (кеды и т. п.) — после
+  if ((f.gender === 'men' || f.gender === 'women') && !String(q.sort || '').startsWith('price')) items.sort((a, b) => (b.gender === f.gender) - (a.gender === f.gender));
   const total = items.length;
   const limit = Math.min(60, Math.max(1, num(q.limit) || 24));
   const page = Math.max(1, num(q.page) || 1);
