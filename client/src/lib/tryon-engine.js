@@ -11,6 +11,9 @@ import { media } from './format.js';
 
 const MP_VERSIONS = ['1.2.3', '0.10.14'];
 const MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+// Сегментация по классам: 0 фон, 1 волосы, 2 кожа тела, 3 лицо, 4 одежда, 5 аксессуары
+const SEG_MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite';
+const SEG = { skin: 2, clothes: 4 };
 
 // Индексы точек MediaPipe Pose
 const L = { nose: 0, lEar: 7, rEar: 8, lSh: 11, rSh: 12, lHip: 23, rHip: 24, lKnee: 25, rKnee: 26, lAnk: 27, rAnk: 28, lHeel: 29, rHeel: 30, lToe: 31, rToe: 32 };
@@ -129,6 +132,30 @@ async function loadMediaPipe(mode = 'VIDEO') {
   return mpPromises[mode];
 }
 
+const segPromises = {};
+/** Нейросеть «где одежда, где кожа» (selfie multiclass). CPU: на iOS Safari с GPU у неё путаются классы. */
+export async function loadSegmenter(mode = 'VIDEO') {
+  if (typeof window !== 'undefined' && window.__NOIR_TEST_SEGMENTER) return window.__NOIR_TEST_SEGMENTER;
+  if (segPromises[mode]) return segPromises[mode];
+  segPromises[mode] = (async () => {
+    let lastErr;
+    for (const v of MP_VERSIONS) {
+      const base = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${v}`;
+      try {
+        const mod = await import(/* webpackIgnore: true */ `${base}/vision_bundle.mjs`);
+        const fileset = await mod.FilesetResolver.forVisionTasks(`${base}/wasm`);
+        return await mod.ImageSegmenter.createFromOptions(fileset, {
+          baseOptions: { modelAssetPath: SEG_MODEL_URL, delegate: 'CPU' },
+          runningMode: mode, outputCategoryMask: true, outputConfidenceMasks: false,
+        });
+      } catch (e) { lastErr = e; }
+    }
+    segPromises[mode] = null;
+    throw lastErr || new Error('SEG_FAILED');
+  })();
+  return segPromises[mode];
+}
+
 export function loadImage(src) {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -172,6 +199,8 @@ export class TryOnEngine {
     this.onStatus({ camera: true, facing });
     try {
       this.landmarker = window.__NOIR_TEST_LANDMARKER || await loadMediaPipe();
+      // вторая нейросеть (одежда/кожа) грузится в фоне; пока её нет — обычная посадка
+      if (!this.segmenter) loadSegmenter('VIDEO').then((sg) => { this.segmenter = sg; }).catch(() => { this.segmenter = null; });
       this.onStatus({ model: true });
     } catch (e) {
       this.onStatus({ model: false, modelError: e.code || 'MODEL_FAILED' });
@@ -257,6 +286,8 @@ export class TryOnEngine {
       if (lm) {
         this.smooth = this.smooth ? lm.map((p, i) => ({ x: this.smooth[i].x * 0.4 + p.x * 0.6, y: this.smooth[i].y * 0.4 + p.y * 0.6, visibility: p.visibility })) : lm;
         this.lastPose = performance.now();
+        this.segFrame = (this.segFrame || 0) + 1;
+        if (this.segmenter && this.segFrame % (this.segEvery || 2) === 0) this.runSeg(v, false);
       } else if (this.lastPose && performance.now() - this.lastPose > 400) { this.smooth = null; this.maskAt = 0; }
     }
     if (this.showSilhouette && this.maskAt) { ctx.save(); ctx.globalAlpha = 0.35; this.drawVideoSpace(ctx, this.maskCanvas, g); ctx.restore(); }
@@ -352,6 +383,13 @@ export class TryOnEngine {
       if (!hasHips) hint = 'STEP_BACK';
       const long = ['longsleeve', 'shirt', 'hoodie', 'jacket', 'puffer'].includes(this.garmentType);
       const hem = { tshirt: 0.12, longsleeve: 0.12, shirt: 0.16, hoodie: 0.14, jacket: 0.24, puffer: 0.2 }[this.garmentType] ?? 0.14;
+      // «по фигуре» с нейросетью одежды: перекрашиваем вашу настоящую одежду (и кожу рук/торса) в вещь
+      if (this.segFresh() && !this.photoBox) {
+        const bottom = grp === 'dress' ? (vis(L.lKnee, L.rKnee) ? d(sh, mid(P[L.lKnee], P[L.rKnee])) * 1.1 : torso * 2.1) : torso * (1 + hem);
+        this.drawTopRecolor(P, g, { u, n, sw, sh, torso, long, bottom });
+        this.lastFitted = true;
+        return null;
+      }
       if (fitMode && grp === 'top') {
         // корпус: от плеч до низа изделия, шире тела — лишнее срежет маска
         const top = -sw * 0.1, bottom = torso * (1 + hem);
@@ -388,6 +426,11 @@ export class TryOnEngine {
       const raise = thigh * 0.22;
       const ankles = vis(L.lAnk, L.rAnk);
       if (grp === 'pants' && !ankles) hint = 'FULL_BODY';
+      if (this.segFresh() && !this.photoBox) {
+        this.drawPantsRecolor(P, g, { u, n, hw, hip, thigh, raise, grp });
+        this.lastFitted = true;
+        return hint;
+      }
       if (fitMode) {
         const poly = [add(add(hip, u, -hw * 1.1), n, -raise), add(add(hip, u, hw * 1.1), n, -raise), add(add(hip, u, hw * 1.1), n, thigh * 0.35), add(add(hip, u, -hw * 1.1), n, thigh * 0.35)];
         const strokes = [];
@@ -460,6 +503,240 @@ export class TryOnEngine {
     }
 
     return this.finishFit(fitMode, g, lctx, sctx, hint, 0.3);
+  }
+
+  segFresh() { return this.fit !== false && !!this.segAt && performance.now() - this.segAt < 700; }
+
+  /** Запуск нейросети одежды на уменьшенном кадре (быстрее); частота подстраивается под скорость телефона */
+  runSeg(src, still = false) {
+    const t0 = performance.now();
+    const c = this.segIn || (this.segIn = document.createElement('canvas'));
+    const vw = src.videoWidth || src.width, vh = src.videoHeight || src.height;
+    if (!vw || !vh) return;
+    const k = 320 / Math.max(vw, vh);
+    const w = Math.max(1, Math.round(vw * k)), h = Math.max(1, Math.round(vh * k));
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    c.getContext('2d').drawImage(src, 0, 0, w, h);
+    const handle = (r) => { const m = r && r.categoryMask; if (m) this.updateSeg(m); };
+    try {
+      if (still) this.segmenter.segment(c, handle);
+      else this.segmenter.segmentForVideo(c, (this.segTs = Math.max((this.segTs || 0) + 1, performance.now())), handle);
+    } catch { /* кадр пропущен */ }
+    const ms = performance.now() - t0;
+    this.segEvery = Math.max(1, Math.min(4, Math.round(ms / 14)));
+  }
+
+  updateSeg(m) {
+    let arr;
+    try { arr = m.getAsUint8Array(); } catch { return; }
+    const w = m.width, h = m.height;
+    if (!arr || arr.length < w * h) return;
+    if (!this.clothesC) { this.clothesC = document.createElement('canvas'); this.skinC = document.createElement('canvas'); }
+    if (this.clothesC.width !== w || this.clothesC.height !== h) {
+      for (const c of [this.clothesC, this.skinC]) { c.width = w; c.height = h; }
+      this.clothesImg = null;
+    }
+    if (!this.clothesImg) {
+      this.clothesImg = new ImageData(w, h); this.skinImg = new ImageData(w, h);
+      for (const im of [this.clothesImg, this.skinImg]) for (let i = 0; i < im.data.length; i += 4) { im.data[i] = 255; im.data[i + 1] = 255; im.data[i + 2] = 255; }
+    }
+    // на случай, если классы пришли в масштабе 0..255
+    let max = 0;
+    for (let i = 0; i < arr.length; i += 97) if (arr[i] > max) max = arr[i];
+    const scale = max > 6 ? 5 / 255 : 1;
+    const cd = this.clothesImg.data, sd = this.skinImg.data;
+    for (let i = 0; i < w * h; i++) {
+      const cls = scale === 1 ? arr[i] : Math.round(arr[i] * scale);
+      cd[i * 4 + 3] = cls === SEG.clothes ? 255 : 0;
+      sd[i * 4 + 3] = cls === SEG.skin ? 255 : 0;
+    }
+    this.clothesC.getContext('2d').putImageData(this.clothesImg, 0, 0);
+    this.skinC.getContext('2d').putImageData(this.skinImg, 0, 0);
+    this.segAt = performance.now();
+  }
+
+  /**
+   * Зона вещи (белым) → две области: ваша одежда в зоне и ваша кожа в зоне (без шеи и кистей).
+   * Их перекрашиваем по отдельности: у кожи и ткани разная яркость.
+   */
+  buildRegions(g, drawZone, cutSkin) {
+    const mk = (k) => { const c = this[k] || (this[k] = document.createElement('canvas')); if (c.width !== g.w || c.height !== g.h) { c.width = g.w; c.height = g.h; } const x = c.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = 'source-over'; x.filter = 'none'; x.globalAlpha = 1; x.clearRect(0, 0, g.w, g.h); return [c, x]; };
+    const [zc, z] = mk('zoneC');
+    z.fillStyle = '#fff'; z.strokeStyle = '#fff'; z.lineCap = 'round'; z.lineJoin = 'round';
+    drawZone(z);
+    const part = (key, maskC, cut) => {
+      const [c, x] = mk(key);
+      x.drawImage(zc, 0, 0);
+      if (cut) { x.globalCompositeOperation = 'destination-out'; x.fillStyle = '#fff'; cut(x); }
+      x.globalCompositeOperation = 'destination-in'; x.filter = 'blur(1.2px)';
+      this.drawVideoSpace(x, maskC, g);
+      x.filter = 'none'; x.globalCompositeOperation = 'source-over';
+      return c;
+    };
+    const rcC = part('rcC', this.clothesC, null);
+    const rcS = part('rcS', this.skinC, cutSkin);
+    const [rcU, u] = mk('rcU');
+    u.drawImage(rcC, 0, 0); u.drawImage(rcS, 0, 0);
+    return { rcC, rcS, rcU };
+  }
+
+  /** Перекраска области (одежда или кожа) в цвет вещи + детали поверх всей вещи */
+  paintRegions(g, hex, { rcC, rcS, rcU }, key, details) {
+    let light = 0.5;
+    for (const [rc, k] of [[rcC, key + 'C'], [rcS, key + 'S']]) {
+      const r = this.tintLayer(g, hex, rc, k);
+      light = r.light;
+      this.finishRegion(r.lctx, rc);
+    }
+    if (details) {
+      const [lctx] = this.layers(g);
+      lctx.setTransform(1, 0, 0, 1, 0, 0); lctx.globalCompositeOperation = 'source-over'; lctx.globalAlpha = 1; lctx.filter = 'none';
+      lctx.clearRect(0, 0, g.w, g.h);
+      details(lctx, light);
+      this.finishRegion(lctx, rcU);
+    }
+  }
+
+  /** Свет и складки с кадра + цвет вещи (как перекраска ткани) */
+  tintLayer(g, hex, rc, key) {
+    const lum = (h) => { const v = parseInt(h.slice(1), 16); return (0.299 * (v >> 16 & 255) + 0.587 * (v >> 8 & 255) + 0.114 * (v & 255)) / 255; };
+    const L0 = lum(hex);
+    this.tint = this.tint || {};
+    const st = this.tint[key] || (this.tint[key] = { tick: 0 });
+    st.tick++;
+    if (!st.gain || st.hex !== hex || st.tick % 12 === 1) {
+      const sc = this.sampleC || (this.sampleC = document.createElement('canvas'));
+      sc.width = 48; sc.height = 48;
+      const x = sc.getContext('2d', { willReadFrequently: true });
+      x.globalCompositeOperation = 'source-over'; x.clearRect(0, 0, 48, 48);
+      x.save(); x.scale(48 / g.w, 48 / g.h); this.drawVideoSpace(x, this.video, g); x.restore();
+      x.globalCompositeOperation = 'destination-in'; x.drawImage(rc, 0, 0, 48, 48);
+      const px = x.getImageData(0, 0, 48, 48).data;
+      let sum = 0, ws = 0;
+      for (let i = 0; i < px.length; i += 4) { const a = px[i + 3] / 255; if (a > 0.3) { sum += a * (0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2]) / 255; ws += a; } }
+      const avg = ws > 3 ? sum / ws : 0.35;
+      const target = Math.max(0.06, L0 * 0.95);
+      st.gain = Math.min(6, Math.max(0.1, target / Math.max(0.04, avg)));
+      const reached = Math.min(1, avg * st.gain);
+      st.lift = reached < target ? Math.min(0.9, (target - reached) / Math.max(0.05, 1 - reached)) : 0;
+      st.hex = hex;
+    }
+    const [lctx] = this.layers(g);
+    lctx.setTransform(1, 0, 0, 1, 0, 0); lctx.globalCompositeOperation = 'source-over'; lctx.globalAlpha = 1; lctx.filter = 'none';
+    lctx.clearRect(0, 0, g.w, g.h);
+    lctx.save(); lctx.filter = `grayscale(1) brightness(${st.gain.toFixed(2)}) contrast(1.1)`; this.drawVideoSpace(lctx, this.video, g); lctx.restore();
+    if (st.lift > 0) { lctx.save(); lctx.globalCompositeOperation = 'screen'; lctx.globalAlpha = st.lift; lctx.fillStyle = '#fff'; lctx.fillRect(0, 0, g.w, g.h); lctx.restore(); }
+    lctx.save(); lctx.globalCompositeOperation = 'color'; lctx.fillStyle = hex; lctx.fillRect(0, 0, g.w, g.h); lctx.restore();
+    return { lctx, light: L0 };
+  }
+
+  finishRegion(lctx, rc) {
+    lctx.save();
+    lctx.globalCompositeOperation = 'destination-in';
+    lctx.drawImage(rc, 0, 0);
+    lctx.restore();
+    this.ctx.drawImage(this.layer, 0, 0);
+  }
+
+  /** Верх (футболка, худи, куртка, платье): форма — ваша настоящая одежда, цвет и детали — модели */
+  drawTopRecolor(P, g, { u, n, sw, sh, torso, long, bottom }) {
+    const Q = (p, du, dn) => ({ x: p.x + u.x * du + n.x * dn, y: p.y + u.y * du + n.y * dn });
+    const lerp = (p, q, k) => ({ x: p.x + (q.x - p.x) * k, y: p.y + (q.y - p.y) * k });
+    const add = (p, v, k) => ({ x: p.x + v.x * k, y: p.y + v.y * k });
+    const arms = [[L.lSh, 13, 15, 19], [L.rSh, 14, 16, 20]].sort((a, b) => P[a[0]].x - P[b[0]].x);
+    const regions = this.buildRegions(g, (r) => {
+      const poly = [Q(sh, -sw * 0.95, -sw * 0.3), Q(sh, sw * 0.95, -sw * 0.3), Q(sh, sw * 0.95, bottom), Q(sh, -sw * 0.95, bottom)];
+      r.beginPath(); poly.forEach((p, i) => (i ? r.lineTo(p.x, p.y) : r.moveTo(p.x, p.y))); r.closePath(); r.fill();
+      arms.forEach(([si, ei, wi], side) => {
+        if (P[si].v < 0.45) return;
+        const S = P[si];
+        const seen = P[ei].v >= 0.45;
+        const E = seen ? P[ei] : add(add(S, n, sw * 0.8), u, (side === 0 ? -1 : 1) * sw * 0.06);
+        const W = seen && P[wi].v > 0.4 ? P[wi] : add(E, { x: E.x - S.x, y: E.y - S.y }, 0.9);
+        r.lineWidth = sw * 0.55; r.beginPath(); r.moveTo(S.x, S.y); const e1 = long ? E : lerp(S, E, 0.55); r.lineTo(e1.x, e1.y); r.stroke();
+        if (long) { r.lineWidth = sw * 0.45; r.beginPath(); r.moveTo(E.x, E.y); const w1 = lerp(E, W, 0.9); r.lineTo(w1.x, w1.y); r.stroke(); }
+      });
+    }, (r) => {
+      // вырез горловины и кисти рук (их не перекрашиваем)
+      const neck = Q(sh, 0, -sw * 0.14);
+      const ang = Math.atan2(u.y, u.x);
+      r.beginPath(); r.ellipse(neck.x, neck.y, sw * 0.24, sw * 0.2, ang, 0, Math.PI * 2); r.fill();
+      arms.forEach(([, , wi, fi]) => {
+        if (P[wi].v < 0.45) return;
+        const W = P[wi], F = P[fi] && P[fi].v > 0.3 ? P[fi] : W;
+        const c = lerp(W, F, 0.55);
+        r.beginPath(); r.arc(c.x, c.y, sw * 0.2, 0, Math.PI * 2); r.fill();
+      });
+    });
+    this.paintRegions(g, this.fabric || '#777777', regions, 'top', (lctx, light) => this.drawTopDetails(lctx, Q, { sh, sw, torso, bottom, light }));
+  }
+
+  /** Детали, по которым узнаётся модель: молния, шнурки и карман худи, стёжка пуховика, пуговицы рубашки */
+  drawTopDetails(c, Q, { sh, sw, torso, bottom, light }) {
+    const type = this.garmentType;
+    const slug = String((this.product && this.product.slug) || '');
+    const zip = type === 'jacket' || type === 'puffer' || /zip/.test(slug);
+    const line = (pts, w, style, dash) => { c.save(); c.lineWidth = w; c.strokeStyle = style; c.lineCap = 'round'; if (dash) c.setLineDash(dash); c.beginPath(); pts.forEach((p, i) => (i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y))); c.stroke(); c.restore(); };
+    // на тёмной ткани швы видны как светлые блики, на светлой — как тень
+    const seam = light > 0.6 ? 'rgba(0,0,0,.28)' : light > 0.25 ? 'rgba(0,0,0,.45)' : 'rgba(255,255,255,.2)';
+    const top = (du, dn) => Q(sh, du, dn);
+    if (zip) {
+      line([top(0, -sw * 0.06), top(0, bottom)], Math.max(2, sw * 0.022), 'rgba(160,162,168,.95)');
+      line([top(0, -sw * 0.06), top(0, bottom)], Math.max(1, sw * 0.01), 'rgba(40,40,44,.8)', [Math.max(2, sw * 0.012), Math.max(2, sw * 0.01)]);
+    }
+    if (type === 'hoodie') {
+      const cord = light < 0.55 ? 'rgba(236,236,236,.95)' : 'rgba(70,70,74,.85)';
+      [-1, 1].forEach((sgn) => {
+        const a = top(sgn * sw * 0.09, sw * 0.02), b = top(sgn * sw * 0.12, torso * 0.42);
+        line([a, b], Math.max(2, sw * 0.022), cord);
+        line([b, top(sgn * sw * 0.12, torso * 0.47)], Math.max(3, sw * 0.03), 'rgba(185,185,190,.95)');
+      });
+      if (!zip) line([top(-sw * 0.4, torso * 0.98), top(-sw * 0.29, torso * 0.64), top(sw * 0.29, torso * 0.64), top(sw * 0.4, torso * 0.98)], Math.max(1.5, sw * 0.014), seam);
+    }
+    if (type === 'puffer') {
+      for (let k = 0.16; k < bottom / torso - 0.05; k += 0.17) line([top(-sw * 1.1, torso * k), top(sw * 1.1, torso * k)], Math.max(1.5, sw * 0.02), light > 0.25 ? 'rgba(0,0,0,.38)' : 'rgba(255,255,255,.16)');
+    }
+    if (type === 'shirt') {
+      line([top(0, 0), top(0, bottom)], Math.max(1, sw * 0.012), seam);
+      for (let k = 0.08; k < bottom / torso; k += 0.17) { const p = top(sw * 0.025, torso * k); c.save(); c.fillStyle = light > 0.6 ? 'rgba(90,90,90,.6)' : 'rgba(230,230,230,.7)'; c.beginPath(); c.arc(p.x, p.y, Math.max(1.5, sw * 0.014), 0, Math.PI * 2); c.fill(); c.restore(); }
+    }
+    if (/pocket/.test(slug)) {
+      const s = sw * 0.2, o = top(sw * 0.2, torso * 0.16);
+      line([o, top(sw * 0.2 + s, torso * 0.16), top(sw * 0.2 + s, torso * 0.16 + s * 1.1), top(sw * 0.2, torso * 0.16 + s * 1.1), o], Math.max(1.5, sw * 0.014), seam);
+    }
+  }
+
+  /** Низ (джинсы, брюки, шорты, юбка): форма — ваши настоящие брюки и ноги, цвет — модели */
+  drawPantsRecolor(P, g, { u, n, hw, hip, thigh, raise, grp }) {
+    const Q = (p, du, dn) => ({ x: p.x + u.x * du + n.x * dn, y: p.y + u.y * du + n.y * dn });
+    const lerp = (p, q, k) => ({ x: p.x + (q.x - p.x) * k, y: p.y + (q.y - p.y) * k });
+    const regions = this.buildRegions(g, (r) => {
+      const poly = [Q(hip, -hw * 1.3, -raise), Q(hip, hw * 1.3, -raise), Q(hip, hw * 1.3, thigh * 0.3), Q(hip, -hw * 1.3, thigh * 0.3)];
+      r.beginPath(); poly.forEach((p, i) => (i ? r.lineTo(p.x, p.y) : r.moveTo(p.x, p.y))); r.closePath(); r.fill();
+      [[L.lHip, L.lKnee, L.lAnk], [L.rHip, L.rKnee, L.rAnk]].forEach(([h, k, a]) => {
+        if (P[k].v < 0.4) return;
+        const H = P[h], K = P[k], A = P[a].v > 0.4 ? P[a] : { x: K.x + (K.x - H.x), y: K.y + (K.y - H.y) };
+        r.lineWidth = hw * 1.15;
+        r.beginPath(); r.moveTo(H.x, H.y);
+        if (grp === 'shorts') { const e = lerp(H, K, 0.62); r.lineTo(e.x, e.y); }
+        else if (grp === 'skirt') { const e = lerp(H, K, 0.95); r.lineTo(e.x, e.y); }
+        else { r.lineTo(K.x, K.y); r.stroke(); r.lineWidth = hw * 0.95; r.beginPath(); r.moveTo(K.x, K.y); const e = lerp(K, A, 0.97); r.lineTo(e.x, e.y); }
+        r.stroke();
+      });
+    }, (r) => {
+      [15, 16].forEach((wi, i) => { if (P[wi].v < 0.45) return; const F = P[19 + i].v > 0.3 ? P[19 + i] : P[wi]; const c = lerp(P[wi], F, 0.55); r.beginPath(); r.arc(c.x, c.y, hw * 0.45, 0, Math.PI * 2); r.fill(); });
+    });
+    const jeans = ['jeans', 'pants'].includes(this.garmentType);
+    this.paintRegions(g, this.fabric || '#4a6a8f', regions, 'pants', !jeans ? null : (lctx, light) => {
+      // ширинка и пояс — по ним узнаются джинсы
+      const seam = light > 0.5 ? 'rgba(0,0,0,.3)' : light > 0.2 ? 'rgba(0,0,0,.45)' : 'rgba(255,255,255,.2)';
+      lctx.save(); lctx.strokeStyle = seam; lctx.lineWidth = Math.max(1.5, hw * 0.03); lctx.lineCap = 'round';
+      const a = Q(hip, 0, -raise * 0.75), b = Q(hip, 0, thigh * 0.22);
+      lctx.beginPath(); lctx.moveTo(a.x, a.y); lctx.lineTo(b.x, b.y); lctx.stroke();
+      const w1 = Q(hip, -hw * 1.2, -raise * 0.55), w2 = Q(hip, hw * 1.2, -raise * 0.55);
+      lctx.beginPath(); lctx.moveTo(w1.x, w1.y); lctx.lineTo(w2.x, w2.y); lctx.stroke();
+      lctx.restore();
+    });
   }
 
   /**
@@ -727,6 +1004,10 @@ export async function fitOnPhoto(photoSrc, { src, type, hex, productPhoto, produ
   if (lm && mask) engine.updateMask(mask);
   try { mask && mask.close && mask.close(); } catch { /* old API */ }
   if (!lm) return { ok: false, code: 'NO_BODY' };
+  // где на фото одежда и кожа — тогда вещь «перекрашивает» вашу настоящую одежду
+  if (GROUP[type] !== 'shoes' && !productPhoto) {
+    try { engine.segmenter = await loadSegmenter('IMAGE'); engine.runSeg(frame, true); } catch { /* без неё — обычная посадка */ }
+  }
   const P = lm.map((p) => engine.toScreen(p, g));
   const ctx = out.getContext('2d');
   ctx.drawImage(frame, 0, 0, w, h);
