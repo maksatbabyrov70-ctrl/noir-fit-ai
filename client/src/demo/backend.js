@@ -438,6 +438,7 @@ on('POST', '/api/m/:token/results', (q, b, p) => {
   return { id: r.id, image: r.image, kind: 'ar', savedToAccount: !!r.userId };
 });
 on('POST', '/api/m/:token/ai', () => fail(503, 'AI_NOT_CONFIGURED'));
+on('POST', '/api/tryon/live-token', () => fail(503, 'LIVE_NOT_CONFIGURED'));
 
 /* админ-панель */
 on('GET', '/api/admin/stats', () => {

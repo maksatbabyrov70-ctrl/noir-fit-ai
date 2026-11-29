@@ -37,7 +37,7 @@ const SECURITY_HEADERS = {
     "default-src 'self'",
     "script-src 'self' https://cdn.jsdelivr.net https://esm.sh 'wasm-unsafe-eval'",
     // бесплатная AI-примерка: нейросети на Hugging Face Spaces (ZeroGPU)
-    "connect-src 'self' https://cdn.jsdelivr.net https://esm.sh https://storage.googleapis.com https://huggingface.co https://*.hf.space wss://*.hf.space",
+    "connect-src 'self' https://cdn.jsdelivr.net https://esm.sh https://storage.googleapis.com https://huggingface.co https://*.hf.space wss://*.hf.space https://*.decart.ai wss://*.decart.ai https://*.livekit.cloud wss:",
     "img-src 'self' data: blob: https://images.pexels.com https://*.hf.space",
     "style-src 'self' 'unsafe-inline'",
     "worker-src 'self' blob:",

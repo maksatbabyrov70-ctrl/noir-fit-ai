@@ -10,6 +10,7 @@ import { media, isDemo } from '../lib/format.js';
 import { startTryOnHere } from '../lib/tryon-start.js';
 import { freeTryOn, vtonSupports } from '../lib/vton.js';
 import AiProgress, { Compare } from '../components/AiProgress.jsx';
+import { useLiveAI, LiveLayer, LiveSettings, LiveButton, useGarmentDrop, DropPill } from '../components/LiveAI.jsx';
 import PhotoTryOn from './PhotoTryOn.jsx';
 import { IconSpark, IconQr, IconBody, IconCamera, IconSwitch, IconBack, IconBag, IconDownload, IconCheck, IconSearch, IconClose, IconShield } from '../components/Icons.jsx';
 
@@ -210,6 +211,13 @@ export function MobileTryOn({ params }) {
   const [aiShot, setAiShot] = useState(null);
   const [opts, setOpts] = useState({ skeleton: false, silhouette: false, fit: true });
   const [photoMode, setPhotoMode] = useState(false);
+  const [custom, setCustom] = useState(null); // вещь с перетащенной картинки
+  const liveAI = useLiveAI({ engineRef: engine, facing: 'user' });
+  const garmentNow = () => (custom ? { custom } : product && color ? { product, color } : null);
+  const drop = useGarmentDrop({
+    onProduct: (p, c) => { setCustom(null); setProduct(p); setColor(c); setVariant(null); },
+    onCustom: (g) => setCustom(g),
+  });
 
   // товар из сессии
   useEffect(() => {
@@ -238,11 +246,15 @@ export function MobileTryOn({ params }) {
 
   // одежда для наложения
   useEffect(() => {
-    if (!engine.current || !product || !color) return;
+    if (!engine.current) return;
+    if (custom) { engine.current.setGarment(custom.url, custom.type, '#777777', { productPhoto: true }).catch(() => {}); return; }
+    if (!product || !color) return;
     const cut = (color.images || []).find((i) => i.kind === 'cutout');
     const official = !cut && (color.images || []).find((i) => i.kind === 'upload');
     engine.current.setGarment(cut ? cut.url : official ? official.url : media(`/media/garment/${product.type}/${color.hex.slice(1)}.svg?view=flat`), product.type, color.hex, { productPhoto: !!(cut || official), product }).catch(() => {});
-  }, [product, color, cam.ok]);
+  }, [product, color, cam.ok, custom]);
+  // живой AI: при смене вещи надеваем новую
+  useEffect(() => { if (liveAI.live) liveAI.dress(garmentNow()); }, [product, color, custom]);
   useEffect(() => { if (engine.current) { engine.current.showSkeleton = opts.skeleton; engine.current.showSilhouette = opts.silhouette; engine.current.fit = opts.fit; } }, [opts]);
 
   if (st.loading) return <div className="m-page"><Spinner /></div>;
@@ -261,16 +273,18 @@ export function MobileTryOn({ params }) {
   };
   const save = async () => {
     if (!engine.current) return;
+    const image = liveAI.live ? liveAI.frame() : engine.current.snapshot();
+    if (!image) return;
     setBusy('save');
     try {
-      const r = await post(`/api/m/${params.token}/results`, { image: engine.current.snapshot(), productId: product.id, colorId: color.id });
-      setResult(r);
+      const r = await post(`/api/m/${params.token}/results`, { image, productId: product.id, colorId: color.id });
+      setResult(liveAI.live ? { ...r, kind: 'ai' } : r);
       toast(r.savedToAccount ? t('m.savedAccount') : t('m.savedSession'), 'ok');
     } catch (e) { toast(errText(e), 'error'); } finally { setBusy(null); }
   };
   const ai = async () => {
     if (!engine.current) return;
-    if (!st.ai && !vtonSupports(product)) { toast(t('vton.onlyTops'), 'error'); return; }
+    if (!st.ai && !custom && !vtonSupports(product)) { toast(t('vton.onlyTops'), 'error'); return; }
     setBusy('ai');
     try {
       if (st.ai) {
@@ -281,7 +295,7 @@ export function MobileTryOn({ params }) {
         // бесплатная генеративная примерка (IDM-VTON на Hugging Face)
         const personSrc = engine.current.rawFrame();
         setAiShot(personSrc);
-        const r = await freeTryOn({ personSrc, product, color, onStatus: setAiStage });
+        const r = await freeTryOn({ personSrc, product, color, custom, onStatus: setAiStage });
         let saved = {};
         if (!r.remote) { try { saved = await post(`/api/m/${params.token}/results`, { image: r.image, productId: product.id, colorId: color.id }); } catch { /* показываем и без сохранения */ } }
         setResult({ ...saved, image: r.image, before: r.before, kind: 'ai' });
@@ -301,22 +315,22 @@ export function MobileTryOn({ params }) {
   const all = [product, ...(st.more || [])].filter(Boolean).filter((x, i, a) => a.findIndex((y) => y.id === x.id) === i);
 
   return (
-    <div className="cam-page">
+    <div className={`cam-page ${drop.over ? 'drop-over' : ''}`} {...drop.bind}>
       <video ref={videoRef} className="cam-video" playsInline muted />
       <canvas ref={canvasRef} className="cam-canvas" />
+      <LiveLayer ai={liveAI} />
       <div className="cam-top">
         <Link to={`/m/${params.token}`} className="cam-btn" aria-label={t('common.back')}><IconBack /></Link>
-        <div className="cam-title">{product && <><small>{product.brand.name}</small><span>{tr(product.name)}</span></>}</div>
-        <button className="cam-btn" onClick={() => engine.current?.switchCamera().catch((e) => setCam({ error: e.code }))} aria-label={t('m.switchCam')}><IconSwitch /></button>
+        <div className="cam-title">{custom ? <><small>NOIR FIT AI</small><span>{t('drop.custom')}</span></> : product && <><small>{product.brand.name}</small><span>{tr(product.name)}</span></>}</div>
+        <button className="cam-btn" onClick={() => (liveAI.live ? liveAI.flip(garmentNow()) : engine.current?.switchCamera().catch((e) => setCam({ error: e.code })))} aria-label={t('m.switchCam')}><IconSwitch /></button>
       </div>
-      <div className="cam-status">
+      {!liveAI.live && <div className="cam-status">
         <span className={`status-dot ${stat.tracking ? 'on' : ''}`} />
         {!cam.ok ? t('m.cameraStarting') : !stat.model ? (stat.modelError ? t('m.noModel') : t('m.loadingModel')) : stat.tracking ? t('m.tracking') : t('m.searching')}
         {stat.tracking && stat.fitted ? <span className="muted"> · {t('m.fitted')}</span> : null}
         {stat.fps ? <span className="muted"> · {stat.fps} FPS</span> : null}
         <span className="cam-mode">{t('tryon.kindAr')}</span>
-      </div>
-      {hint && cam.ok && <div className="cam-hint"><IconBody size={18} /> {hint}</div>}
+      </div>}
 
       {cam.error && (
         <div className="cam-error">
@@ -332,18 +346,28 @@ export function MobileTryOn({ params }) {
         </div>
       )}
 
-      <div className="cam-toggles">
-        <button className={opts.fit ? 'on' : ''} onClick={() => setOpts((o) => ({ ...o, fit: !o.fit }))}>{t('m.fit')}</button>
-        <button className={opts.skeleton ? 'on' : ''} onClick={() => setOpts((o) => ({ ...o, skeleton: !o.skeleton }))}>{t('m.skeleton')}</button>
-        <button className={opts.silhouette ? 'on' : ''} onClick={() => setOpts((o) => ({ ...o, silhouette: !o.silhouette }))}>{t('m.silhouette')}</button>
-        <button onClick={() => setPhotoMode(true)}>{t('photo.toPhoto')}</button>
-      </div>
+      {!liveAI.live && (
+        <div className="cam-toggles">
+          <button className={opts.fit ? 'on' : ''} onClick={() => setOpts((o) => ({ ...o, fit: !o.fit }))}>{t('m.fit')}</button>
+          <button className={opts.skeleton ? 'on' : ''} onClick={() => setOpts((o) => ({ ...o, skeleton: !o.skeleton }))}>{t('m.skeleton')}</button>
+          <button className={opts.silhouette ? 'on' : ''} onClick={() => setOpts((o) => ({ ...o, silhouette: !o.silhouette }))}>{t('m.silhouette')}</button>
+          <button onClick={() => setPhotoMode(true)}>{t('photo.toPhoto')}</button>
+        </div>
+      )}
 
+      {cam.ok && (
+        <div className="cam-pills">
+          {!liveAI.live && <LiveButton ai={liveAI} garment={garmentNow} />}
+          <DropPill drop={drop} />
+        </div>
+      )}
+      <LiveSettings ai={liveAI} onReady={() => liveAI.start(garmentNow())} />
       <div className={`cam-sheet ${sheet ? 'open' : ''}`}>
+        {hint && cam.ok && !liveAI.live && <div className="cam-hint"><IconBody size={18} /> {hint}</div>}
         <button className="sheet-handle" onClick={() => setSheet(!sheet)} aria-label={t('m.options')}><span /></button>
         <div className="cam-products">
           {all.map((x) => (
-            <button key={x.id} className={`cam-prod ${product?.id === x.id ? 'active' : ''}`} onClick={() => switchProduct(x.id)} aria-label={tr(x.name)}>
+            <button key={x.id} className={`cam-prod ${!custom && product?.id === x.id ? 'active' : ''}`} onClick={() => { setCustom(null); switchProduct(x.id); }} aria-label={tr(x.name)}>
               <img src={x.image} alt="" />
             </button>
           ))}
@@ -355,14 +379,16 @@ export function MobileTryOn({ params }) {
             {GROUP[product.type] === 'bag' && <p className="muted small">{t('m.bagNote')}</p>}
           </div>
         )}
-        <div className="cam-actions">
+        <div className={`cam-actions ${liveAI.live ? 'is-live' : ''}`}>
           <button className="cam-action" onClick={save} disabled={!cam.ok || !!busy}><IconDownload /><span>{busy === 'save' ? '…' : t('m.save')}</span></button>
-          <button className="cam-action ai" onClick={ai} disabled={!cam.ok || !!busy}>
-            <IconSpark /><span>{busy === 'ai' ? t('m.aiWorking') : t('m.aiTry')}</span>
-          </button>
-          <button className="cam-action buy" onClick={buy} disabled={!!busy}><IconBag /><span>{t('m.buy')}</span></button>
+          {!liveAI.live && (
+            <button className="cam-action ai" onClick={ai} disabled={!cam.ok || !!busy}>
+              <IconSpark /><span>{busy === 'ai' ? t('m.aiWorking') : t('m.aiTry')}</span>
+            </button>
+          )}
+          <button className="cam-action buy" onClick={buy} disabled={!!busy || !!custom}><IconBag /><span>{t('m.buy')}</span></button>
         </div>
-        {!st.ai && <p className="cam-note">{aiText || t('vton.note')}</p>}
+        {liveAI.live ? <p className="cam-note">{t('live.note')}</p> : !st.ai && <p className="cam-note">{aiText || t('vton.note')}</p>}
       </div>
 
       {busy === 'ai' && !st.ai && <AiProgress image={aiShot} stage={aiStage} />}

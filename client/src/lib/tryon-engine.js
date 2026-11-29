@@ -53,11 +53,12 @@ export function prepareProductPhoto(img, group = 'top') {
     const seen = new Uint8Array(W * H), q = new Int32Array(W * H);
     let qh = 0, qt = 0;
     const push = (i) => { if (!seen[i] && isBg(i)) { seen[i] = 1; q[qt++] = i; } };
+    var removedBg = 0;
     for (let x = 0; x < W; x++) { push(x); push((H - 1) * W + x); }
     for (let y = 0; y < H; y++) { push(y * W); push(y * W + W - 1); }
     while (qh < qt) {
       const i = q[qh++], x = i % W;
-      d[i * 4 + 3] = 0;
+      d[i * 4 + 3] = 0; removedBg++;
       if (x > 0) push(i - 1); if (x < W - 1) push(i + 1);
       if (i >= W) push(i - W); if (i < W * (H - 1)) push(i + W);
     }
@@ -98,7 +99,24 @@ export function prepareProductPhoto(img, group = 'top') {
   const dw = bw * s, dh = bh * s;
   octx.drawImage(src, x0, y0, bw, bh, (bx + (bwT - dw) / 2) * 2, by * 2, dw * 2, dh * 2);
   out.box = { x: bx + (bwT - dw) / 2, y: by, w: dw, h: dh }; // где вещь лежит в рамке 400×500
+  // «чистое» предметное фото (светлый фон убран) или обычная фотография (фон остался)
+  out.clean = typeof removedBg === 'undefined' ? true : removedBg / (W * H) > 0.08;
   return out;
+}
+
+/** Средний цвет центральной части фото (там обычно сама вещь) */
+function centerTone(img) {
+  try {
+    const c = document.createElement('canvas'); c.width = 24; c.height = 24;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+    x.drawImage(img, w * 0.3, h * 0.35, w * 0.4, h * 0.35, 0, 0, 24, 24);
+    const d = x.getImageData(0, 0, 24, 24).data;
+    let r = 0, gg = 0, b = 0;
+    for (let i = 0; i < d.length; i += 4) { r += d[i]; gg += d[i + 1]; b += d[i + 2]; }
+    const n = d.length / 4, hx = (v) => Math.round(v / n).toString(16).padStart(2, '0');
+    return `#${hx(r)}${hx(gg)}${hx(b)}`;
+  } catch { return null; }
 }
 
 /** Средний цвет непрозрачной части вещи (тон, в который перекрашиваем свою одежду под фото-вещью) */
@@ -262,7 +280,16 @@ export class TryOnEngine {
     this.garmentType = type;
     const img = await loadImage(src);
     this.fabric = hex || '#777777';
-    if (productPhoto) { this.garment = prepareProductPhoto(img, this.group); this.photoBox = this.garment.box; this.photoTone = averageTone(this.garment) || hex || '#333333'; return; }
+    if (productPhoto) {
+      this.garment = prepareProductPhoto(img, this.group);
+      const tone = averageTone(this.garment) || hex || '#333333';
+      if (this.garment.clean === false) {
+        // фото с фоном (например, картинка с другого сайта): живая камера красит одежду в цвет вещи,
+        // а точный вид даёт AI Live / AI-фото
+        this.photoBox = null; this.fabric = centerTone(img) || tone;
+      } else { this.photoBox = this.garment.box; this.photoTone = tone; }
+      return;
+    }
     this.photoBox = null;
     const c = document.createElement('canvas');
     c.width = 800; c.height = 1000;

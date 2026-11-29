@@ -4,6 +4,7 @@ const { fail, setCookie, sha256, randomToken, rateLimit, saveDataUrlImage } = re
 const S = require('../services');
 const qr = require('../lib/qr');
 const fashn = require('../lib/fashn');
+const decart = require('../lib/decart');
 const { publicBaseUrl } = require('../lib/net');
 
 const TTL = 30 * 60000;        // сессия живёт 30 минут
@@ -113,6 +114,13 @@ module.exports = (r) => {
   });
 
   /** Настоящая AI-генерация через FASHN (ключ только на сервере) */
+  // Живая AI-примерка (Decart Lucy V-TON): выдаём браузеру короткоживущий токен
+  r.post('/api/tryon/live-token', async (ctx) => {
+    rateLimit(`live-ip:${ctx.ip}`, 30, 60 * 60000);
+    if (!decart.isConfigured()) fail(503, 'LIVE_NOT_CONFIGURED');
+    return decart.clientToken();
+  });
+
   r.post('/api/m/:token/ai', async (ctx) => {
     const s = sessionByToken(ctx.params.token);
     rateLimit(`ai:${s.id}`, 6, 10 * 60000);

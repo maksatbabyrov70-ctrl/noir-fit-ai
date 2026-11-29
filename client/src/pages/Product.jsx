@@ -7,6 +7,7 @@ import { Spinner, Empty, Price, ColorDot, Breadcrumbs, QtyStepper, Modal } from 
 import { QrModal } from '../components/QrModal.jsx';
 import TryOnWidget from '../components/TryOnWidget.jsx';
 import { startTryOnHere, isPhoneScreen } from '../lib/tryon-start.js';
+import { dragProduct } from '../components/LiveAI.jsx';
 import { media } from '../lib/format.js';
 import { IconHeart, IconHeartFill, IconSpark, IconBag, IconQr, IconTruck, IconShield } from '../components/Icons.jsx';
 
@@ -113,7 +114,7 @@ export default function Product({ params }) {
       <div className="product-grid">
         <div className="gallery">
           <div className="gallery-main">
-            <img src={images[img]?.url || p.image} alt={`${tr(p.name)} — ${tr(color.name)}`} />
+            <img src={images[img]?.url || p.image} alt={`${tr(p.name)} — ${tr(color.name)}`} draggable onDragStart={dragProduct(p, color.id)} />
             {p.isNew && <span className="tag">{t('product.new')}</span>}
             <button className="tryon-badge" onClick={() => setTow(true)}><IconSpark size={12} /> Try-On</button>
           </div>

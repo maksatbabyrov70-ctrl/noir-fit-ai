@@ -9,13 +9,14 @@ import { IconClose, IconMinus, IconHeart, IconHeartFill, IconDownload, IconQr, I
 import { freeTryOn, vtonSupports } from '../lib/vton.js';
 import { garmentForAi } from '../lib/tryon-engine.js';
 import AiProgress, { Compare } from './AiProgress.jsx';
+import { useLiveAI, LiveLayer, LiveSettings, LiveButton, useGarmentDrop, DropPill } from './LiveAI.jsx';
 
 /**
  * Плавающее окно виртуальной примерки поверх страницы товара (в стиле Try-On окна интернет-магазинов).
  * Камера → силуэт «Отойдите назад» → фигура распознана → «проявление» в одежде.
  * Окно перетаскивается, сворачивается и разворачивается; одежда меняется вместе с выбранным цветом.
  */
-export default function TryOnWidget({ product, color, onClose }) {
+export default function TryOnWidget({ product: pageProduct, color: pageColor, onClose }) {
   const { t, tr, toast, errText, favIds, toggleFav, meta } = useApp();
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
@@ -34,6 +35,15 @@ export default function TryOnWidget({ product, color, onClose }) {
   const [aiStage, setAiStage] = useState(null);
   const [aiShot, setAiShot] = useState(null);
   const [qr, setQr] = useState(false);
+  // как в Anywear: на окно можно перетащить другой товар или любую картинку вещи
+  const [picked, setPicked] = useState(null); // { product, color }
+  const [custom, setCustom] = useState(null);
+  useEffect(() => { setPicked(null); setCustom(null); }, [pageProduct.id, pageColor.id]);
+  const product = (picked && picked.product) || pageProduct;
+  const color = (picked && picked.color) || pageColor;
+  const liveAI = useLiveAI({ engineRef: engine, facing: 'user' });
+  const garmentNow = () => (custom ? { custom } : { product, color });
+  const dropZone = useGarmentDrop({ onProduct: (p, c) => { setCustom(null); setPicked({ product: p, color: c }); }, onCustom: (g) => setCustom(g) });
   const drag = useRef(null);
   const fav = favIds.has(product.id);
 
@@ -45,15 +55,17 @@ export default function TryOnWidget({ product, color, onClose }) {
     post('/api/tryon/sessions', { productId: product.id, colorId: color.id }).then((s) => { sessionRef.current = s; }).catch(() => {});
     const timer = setInterval(() => setSeconds((x) => x + 1), 1000);
     return () => { eng.stop(); clearInterval(timer); };
-  }, [product.id]);
+  }, [pageProduct.id]);
 
   // одежда = выбранный на странице цвет (реальное фото без фона, если загружено)
   useEffect(() => {
     if (!engine.current) return;
+    if (custom) { engine.current.setGarment(custom.url, custom.type, '#777777', { productPhoto: true }).catch(() => {}); return; }
     const cut = (color.images || []).find((i) => i.kind === 'cutout');
     const official = !cut && (color.images || []).find((i) => i.kind === 'upload');
     engine.current.setGarment(cut ? cut.url : official ? official.url : media(`/media/garment/${product.type}/${color.hex.slice(1)}.svg?view=flat`), product.type, color.hex, { productPhoto: !!(cut || official), product }).catch(() => {});
-  }, [product.id, color.id]);
+  }, [product.id, color.id, custom]);
+  useEffect(() => { if (liveAI.live) liveAI.dress(garmentNow()); }, [product.id, color.id, custom]);
 
   // «проявление»: когда фигура держится в кадре
   useEffect(() => {
@@ -86,10 +98,12 @@ export default function TryOnWidget({ product, color, onClose }) {
   };
   const save = async () => {
     if (!engine.current || !cam.ok) return;
+    const image = liveAI.live ? liveAI.frame() : engine.current.snapshot();
+    if (!image) return;
     try {
       const s = sessionRef.current || (sessionRef.current = await post('/api/tryon/sessions', { productId: product.id, colorId: color.id }));
-      const r = await post(`/api/m/${s.token}/results`, { image: engine.current.snapshot(), productId: product.id, colorId: color.id });
-      setShot(r);
+      const r = await post(`/api/m/${s.token}/results`, { image, productId: product.id, colorId: color.id });
+      setShot(liveAI.live ? { ...r, kind: 'ai' } : r);
       toast(r.savedToAccount ? t('m.savedAccount') : t('m.savedSession'), 'ok');
     } catch (e) { toast(errText(e), 'error'); }
   };
@@ -98,7 +112,7 @@ export default function TryOnWidget({ product, color, onClose }) {
   const genAi = async () => {
     if (!engine.current || !cam.ok || aiBusy) return;
     const serverAi = !!meta?.features?.ai;
-    if (!serverAi && !vtonSupports(product)) { toast(t('vton.onlyTops'), 'error'); return; }
+    if (!serverAi && !custom && !vtonSupports(product)) { toast(t('vton.onlyTops'), 'error'); return; }
     setAiBusy(true);
     try {
       const personImage = engine.current.rawFrame();
@@ -108,7 +122,7 @@ export default function TryOnWidget({ product, color, onClose }) {
         const r = await post(`/api/m/${s.token}/ai`, { personImage, garmentImage: await garmentForAi(product, color), productId: product.id, colorId: color.id });
         setShot({ ...r, before: personImage, kind: 'ai' });
       } else {
-        const r = await freeTryOn({ personSrc: personImage, product, color, onStatus: setAiStage });
+        const r = await freeTryOn({ personSrc: personImage, product, color, custom, onStatus: setAiStage });
         let saved = {};
         if (!r.remote) { try { saved = await post(`/api/m/${s.token}/results`, { image: r.image, productId: product.id, colorId: color.id }); } catch { /* показываем и без сохранения */ } }
         setShot({ ...saved, image: r.image, before: r.before, kind: 'ai' });
@@ -131,9 +145,10 @@ export default function TryOnWidget({ product, color, onClose }) {
         </div>
       </div>
       {mode !== 'min' && (
-        <div className="tow-body">
+        <div className={`tow-body ${dropZone.over ? 'drop-over' : ''}`} {...dropZone.bind}>
           <video ref={videoRef} className="cam-video" playsInline muted />
           <canvas ref={canvasRef} className="tow-canvas" />
+          <LiveLayer ai={liveAI} />
           {!veilDone && !cam.error && (
             <div className="tow-veil" ref={veilRef}>
               <svg viewBox="0 0 200 220" className="tow-sil" aria-hidden="true">
@@ -151,19 +166,21 @@ export default function TryOnWidget({ product, color, onClose }) {
             </div>
           )}
           {cam.ok && <span className="tow-time">{mm}:{ss}</span>}
-          {revealed && hint && <span className="tow-hint">{hint}</span>}
+          {cam.ok && !liveAI.live && <LiveButton className="tow-live" ai={liveAI} garment={garmentNow} />}
+          {cam.ok && <DropPill drop={dropZone} />}
+          {revealed && hint && !liveAI.live && <span className="tow-hint">{hint}</span>}
           <div className="tow-side">
             <button onClick={() => setMode(mode === 'big' ? 'normal' : 'big')} aria-label={t('tow.expand')} title={t('tow.expand')}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><path d={mode === 'big' ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5' : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'} /></svg>
             </button>
-            <button onClick={genAi} className="tow-ai" aria-label={t('tow.ai')} title={t('tow.ai')} disabled={aiBusy || !cam.ok}><IconSpark size={18} /></button>
+            {!liveAI.live && <button onClick={genAi} className="tow-ai" aria-label={t('tow.ai')} title={t('tow.ai')} disabled={aiBusy || !cam.ok}><IconSpark size={18} /></button>}
             <button onClick={save} aria-label={t('m.save')} title={t('m.save')}><IconDownload size={18} /></button>
             <button onClick={() => toggleFav(product.id)} aria-label={t('nav.favorites')} title={t('nav.favorites')}>{fav ? <IconHeartFill size={18} /> : <IconHeart size={18} />}</button>
-            <button onClick={() => engine.current?.switchCamera().catch(() => {})} aria-label={t('m.switchCam')} title={t('m.switchCam')}><IconSwitch size={18} /></button>
+            <button onClick={() => (liveAI.live ? liveAI.flip(garmentNow()) : engine.current?.switchCamera().catch(() => {}))} aria-label={t('m.switchCam')} title={t('m.switchCam')}><IconSwitch size={18} /></button>
             <button onClick={() => setQr(true)} aria-label={t('tow.phone')} title={t('tow.phone')}><IconQr size={18} /></button>
           </div>
-          <span className="tow-mark">NOIR FIT AI</span>
-          <div className="tow-foot"><span>{product.brand.name}</span> {tr(product.name)} · {tr(color.name)}</div>
+          {!cam.ok && <span className="tow-mark">NOIR FIT AI</span>}
+          <div className="tow-foot">{custom ? <><span>NOIR FIT AI</span> {t('drop.custom')}</> : <><span>{product.brand.name}</span> {tr(product.name)} · {tr(color.name)}</>}</div>
           {aiBusy && <AiProgress image={aiShot} stage={aiStage} />}
           {shot && (
             <div className={`tow-shot ${shot.kind === 'ai' ? 'is-ai' : ''}`}>
@@ -174,5 +191,6 @@ export default function TryOnWidget({ product, color, onClose }) {
         </div>
       )}
       {qr && <QrModal product={product} colorId={color.id} onClose={() => setQr(false)} />}
+      <LiveSettings ai={liveAI} onReady={() => liveAI.start(garmentNow())} />
     </div>, document.body);
 }

@@ -1,3 +1,4 @@
+import { dragProduct } from './LiveAI.jsx';
 import React, { useState } from 'react';
 import { useApp } from '../lib/store.jsx';
 import { Link, navigate } from '../lib/router.jsx';
@@ -19,8 +20,8 @@ export function ProductCard({ p }) {
     <article className="pcard">
       <div className="pcard-media">
         <Link to={`/product/${p.slug}?color=${color?.code || ''}`} className="pcard-img" aria-label={tr(p.name)}>
-          <img src={img} alt={`${tr(p.name)} — ${tr(color?.name)}`} loading="lazy" />
-          {img2 && <img src={img2} alt="" className="alt" loading="lazy" />}
+          <img src={img} alt={`${tr(p.name)} — ${tr(color?.name)}`} loading="lazy" draggable onDragStart={dragProduct(p, color?.id)} />
+          {img2 && <img src={img2} alt="" className="alt" loading="lazy" draggable onDragStart={dragProduct(p, color?.id)} />}
         </Link>
         <div className="pcard-tags">
           {p.isNew && <span className="tag">{t('product.new')}</span>}

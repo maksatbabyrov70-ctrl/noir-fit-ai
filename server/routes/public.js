@@ -24,7 +24,7 @@ module.exports = (r) => {
     return {
       brands, categories, colors: Object.values(colorMap), sizes,
       priceRange: { min: Math.min(...prices, 0), max: Math.max(...prices, 0) },
-      features: { ai: fashn.isConfigured(), onlinePayment: payments.isOnlineAvailable(), paymentProvider: payments.providerName() },
+      features: { ai: fashn.isConfigured(), live: require('../lib/decart').isConfigured(), onlinePayment: payments.isOnlineAvailable(), paymentProvider: payments.providerName() },
       publicUrl: publicBaseUrl(ctx.req),
     };
   });

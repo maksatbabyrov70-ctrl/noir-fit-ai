@@ -37,7 +37,7 @@ async function personBlob(src) {
 }
 
 /** Вещь на белом фоне 768×1024: официальное фото без фона или аккуратный рисунок изделия */
-async function garmentBlob(product, color) {
+export async function garmentBlob(product, color) {
   const imgs = color.images || [];
   const real = imgs.find((i) => i.kind === 'cutout') || imgs.find((i) => i.kind === 'upload');
   const c = document.createElement('canvas'); c.width = 768; c.height = 1024;
@@ -115,13 +115,13 @@ async function runModel(key, { Client, handle_file }, input, onStatus, timeoutMs
  * Запуск генерации. onStatus({ stage: 'connect'|'queue'|'generating', model, position, eta })
  * Возвращает { image, before, model } — image: data:URL (или ссылка на файл Space, если его нельзя скопировать).
  */
-export async function freeTryOn({ personSrc, product, color, onStatus = () => {}, timeoutMs = 180000 }) {
-  const grp = GROUP[product.type] || 'top';
+export async function freeTryOn({ personSrc, product, color, custom = null, onStatus = () => {}, timeoutMs = 180000 }) {
+  const grp = GROUP[custom ? custom.type : product.type] || 'top';
   const order = ORDER[grp];
   if (!order) throw Object.assign(new Error('VTON_UNSUPPORTED'), { code: 'VTON_UNSUPPORTED' });
   onStatus({ stage: 'connect' });
-  const [lib, person, garment, layer] = await Promise.all([gradio(), personBlob(personSrc), garmentBlob(product, color), blank()]);
-  const desc = `${(product.brand && product.brand.name) || ''} ${TYPE_EN[product.type] || 'garment'}`.trim();
+  const [lib, person, garment, layer] = await Promise.all([gradio(), personBlob(personSrc), custom ? custom.blob : garmentBlob(product, color), blank()]);
+  const desc = custom ? 'garment' : `${(product.brand && product.brand.name) || ''} ${TYPE_EN[product.type] || 'garment'}`.trim();
   const input = { person: person.blob, garment, layer, desc, grp };
   let lastErr = null, res = null;
   for (const key of order) {
