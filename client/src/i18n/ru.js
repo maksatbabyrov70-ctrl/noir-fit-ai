@@ -432,4 +432,8 @@ export default {
   'gemini.fellBack': "Gemini не сработал ({why}), поэтому изображение сделала бесплатная нейросеть.",
   'gemini.retryIn': "Повторите через {time}.",
   'res.catalog': "Вещь Gemini взял с фото на витрине магазина.",
+  'home.sItems': "вещи в каталоге",
+  'home.sBrands': "брендов",
+  'home.sPoints': "точки тела видит камера в AI Live",
+  'home.sLangs': "языка: русский, кыргызский, английский",
 };

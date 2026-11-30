@@ -432,4 +432,8 @@ export default {
   'gemini.fellBack': "Gemini иштеген жок ({why}), ошондуктан сүрөттү бекер нейротармак жасады.",
   'gemini.retryIn': "{time} кийин кайталаңыз.",
   'res.catalog': "Кийимди Gemini дүкөндүн витринасындагы сүрөттөн алды.",
+  'home.sItems': "каталогдогу буюмдар",
+  'home.sBrands': "бренд",
+  'home.sPoints': "дене чекитин AI Live камерасы көрөт",
+  'home.sLangs': "тил: орусча, кыргызча, англисче",
 };

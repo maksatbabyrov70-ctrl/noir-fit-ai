@@ -29,7 +29,7 @@ export function Header() {
     on(); window.addEventListener('scroll', on, { passive: true });
     return () => window.removeEventListener('scroll', on);
   }, []);
-  const dark = false;
+  const dark = path === '/' && !scrolled && !menu; // на главной шапка прозрачная поверх тёмного первого экрана
   const nav = [
     ['/catalog?gender=women', t('nav.women')],
     ['/catalog?gender=men', t('nav.men')],

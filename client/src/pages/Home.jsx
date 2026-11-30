@@ -10,40 +10,70 @@ import { IconArrow, IconSpark, IconTruck, IconShield, IconQr } from '../componen
 const isPhoto = (url) => /images\.pexels\.com|\/uploads\/products\//.test(url || '');
 const firstWithPhoto = (items) => items.find((p) => isPhoto(p.image)) || items[0] || null;
 
-/** Видоискатель камеры: фото модели в рамке, как кадр в примерочной */
-function Viewfinder({ items }) {
+const SLIDE = 5200;
+const prefersStill = () => typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/**
+ * Первый экран — тёмная «примерочная»: вещи из каталога в рамке камеры (сменяются сами, как истории),
+ * при смене кадра по фото один раз проходит линия сканирования. Внизу — факты о магазине из каталога.
+ */
+function Stage({ items, total, brands }) {
   const { t, tr } = useApp();
   const [idx, setIdx] = useState(0);
-  if (!items.length) return <figure className="vf"><div className="vf-frame" /></figure>;
-  const p = items[idx] || items[0];
+  const [auto, setAuto] = useState(() => !prefersStill());
+  useEffect(() => {
+    if (!auto || items.length < 2) return undefined;
+    const id = setTimeout(() => setIdx((i) => (i + 1) % items.length), SLIDE);
+    return () => clearTimeout(id);
+  }, [idx, auto, items.length]);
+  const p = items[idx] || null;
+  const pick = (i) => { setIdx(i); setAuto(false); };
   return (
-    <figure className="vf">
-      <div className="vf-frame">
-        {items.map((it, i) => (
-          <img key={it.id} className={i === idx ? 'on' : ''} src={media(it.image)} alt={i === idx ? tr(it.name) : ''} aria-hidden={i !== idx} />
-        ))}
-        <span className="vf-c vf-tl" aria-hidden="true" /><span className="vf-c vf-tr" aria-hidden="true" />
-        <span className="vf-c vf-bl" aria-hidden="true" /><span className="vf-c vf-br" aria-hidden="true" />
-        <span className="vf-live"><i aria-hidden="true" />33 {t('home.statPoints')}</span>
-        <figcaption className="vf-label">
-          <Link to={`/product/${p.slug}`}>
-            <small>{p.brand.name}</small>
-            <strong>{tr(p.name)}</strong>
-          </Link>
-          <Price price={p.price} oldPrice={p.oldPrice} />
-          <Link to={`/product/${p.slug}?tryon=1`} className="vf-try"><IconSpark size={15} /> {t('product.tryAi')}</Link>
-        </figcaption>
-      </div>
-      {items.length > 1 && (
-        <div className="vf-thumbs" role="group" aria-label={t('home.popular')}>
-          {items.map((it, i) => (
-            <button key={it.id} type="button" className={i === idx ? 'on' : ''} onClick={() => setIdx(i)} aria-pressed={i === idx} aria-label={tr(it.name)}>
-              <img src={media(it.image)} alt="" loading="lazy" />
-            </button>
-          ))}
+    <section className="hero stage">
+      <div className="container stage-grid">
+        <div className="stage-copy">
+          <h1>{t('home.h1')}</h1>
+          <p className="stage-lead">{t('home.lead', { n: brands })}</p>
+          <div className="stage-cta">
+            <Link to="/tryon" className="btn btn-xl btn-ai"><IconSpark size={18} /> {t('home.tryCam')}</Link>
+            <Link to="/catalog" className="btn btn-xl stage-ghost">{t('home.openCatalog')}</Link>
+          </div>
+          <p className="stage-note">{t('home.heroNote')}</p>
         </div>
-      )}
-    </figure>
+        <figure className="stage-frame">
+          {items.map((it, i) => (
+            <img key={it.id} className={i === idx ? 'on' : ''} src={media(it.image)} alt={i === idx ? tr(it.name) : ''} aria-hidden={i !== idx} />
+          ))}
+          {items.length > 1 && (
+            <div className="stage-bars" role="group" aria-label={t('home.popular')}>
+              {items.map((it, i) => (
+                <button key={it.id} type="button" aria-label={tr(it.name)} aria-pressed={i === idx} onClick={() => pick(i)}
+                  className={i < idx ? 'done' : i === idx ? (auto ? 'on' : 'on still') : ''}>
+                  <i style={i === idx && auto ? { animationDuration: `${SLIDE}ms` } : undefined} />
+                </button>
+              ))}
+            </div>
+          )}
+          {p && <span className="stage-scan" key={`scan-${idx}`} aria-hidden="true" />}
+          <span className="stage-c stage-tl" aria-hidden="true" /><span className="stage-c stage-tr" aria-hidden="true" />
+          <span className="stage-c stage-bl" aria-hidden="true" /><span className="stage-c stage-br" aria-hidden="true" />
+          <span className="stage-live"><i aria-hidden="true" />AI Live</span>
+          {p && (
+            <figcaption className="stage-chip">
+              <Link to={`/product/${p.slug}`} className="stage-chip-name"><small>{p.brand.name}</small><strong>{tr(p.name)}</strong></Link>
+              <Price price={p.price} oldPrice={p.oldPrice} />
+              <Link to={`/product/${p.slug}?tryon=1`} className="stage-chip-try"><IconSpark size={15} /> {t('product.tryAi')}</Link>
+            </figcaption>
+          )}
+        </figure>
+      </div>
+      <dl className="container stage-stats">
+        <div><dt>{total || '—'}</dt><dd>{t('home.sItems')}</dd></div>
+        <div><dt>{brands}</dt><dd>{t('home.sBrands')}</dd></div>
+        <div><dt>33</dt><dd>{t('home.sPoints')}</dd></div>
+        <div><dt>3</dt><dd>{t('home.sLangs')}</dd></div>
+      </dl>
+    </section>
   );
 }
 
@@ -105,23 +135,11 @@ export default function Home() {
       }).catch(() => {});
   }, []);
   const brandCount = meta ? meta.brands.length : 15;
+  const total = meta ? meta.categories.reduce((n, c) => n + (c.count || 0), 0) : 0;
 
   return (
     <div className="home">
-      <section className="hero">
-        <div className="container hero-grid">
-          <div className="hero-copy">
-            <h1>{t('home.h1')}</h1>
-            <p className="hero-lead">{t('home.lead', { n: brandCount })}</p>
-            <div className="hero-cta">
-              <Link to="/tryon" className="btn btn-xl btn-ai"><IconSpark size={18} /> {t('home.tryCam')}</Link>
-              <Link to="/catalog" className="btn btn-xl btn-outline">{t('home.openCatalog')}</Link>
-            </div>
-            <p className="hero-note">{t('home.heroNote')}</p>
-          </div>
-          <Viewfinder items={hero} />
-        </div>
-      </section>
+      <Stage items={hero} total={total} brands={brandCount} />
 
       <section className="container gx" aria-label={t('catalog.gender')}>
         <GenderTile gender="women" label={t('nav.women')} />

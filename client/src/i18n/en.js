@@ -432,4 +432,8 @@ export default {
   'gemini.fellBack': "Gemini didn't work ({why}), so a free model made this image.",
   'gemini.retryIn': "Retry in {time}.",
   'res.catalog': "Gemini took the item from the shop's catalog photo.",
+  'home.sItems': "items in the catalog",
+  'home.sBrands': "brands",
+  'home.sPoints': "body points the AI Live camera tracks",
+  'home.sLangs': "languages: Russian, Kyrgyz, English",
 };
