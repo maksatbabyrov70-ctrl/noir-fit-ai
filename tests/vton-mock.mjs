@@ -1,7 +1,9 @@
-// Проверка AI-примерочной без сети: клиент Gradio (@gradio/client с CDN), статус Space на Hugging Face
-// и файл результата подменяются через перехват запросов. Код сайта работает по-настоящему:
-// проверка статуса → подключение → отправка фото → очередь/прогресс → результат → показ и сохранение.
-// Сценарии: успех, запасная модель, зеркало CatVTON, лимит GPU, отмена, каталог без перезагрузки.
+// Проверка AI-примерочной без сети. Перехватываются ответы Hugging Face: статус Space (huggingface.co/api),
+// сами Space (*.hf.space: /config, upload, queue/join, поток queue/data, файл результата) — по протоколу
+// Gradio sse_v3 (Gradio 4.24 у IDM-VTON, Gradio 5 с префиксом /gradio_api у Leffa и CatVTON), и запасной
+// официальный клиент @gradio/client с CDN. Код сайта работает по-настоящему.
+// Сценарии: успех, запасная модель, зеркало CatVTON, лимит GPU, ограничение сети (429), отмена,
+// запасной клиент, каталог без перезагрузки.
 // Запуск: node scripts/build-demo.mjs && node tests/vton-mock.mjs
 import { createRequire } from 'module';
 import { execSync } from 'child_process';
@@ -89,6 +91,63 @@ const FAKES = () => {
 
 const status = { 'zhengchong/CatVTON': 'RUNTIME_ERROR' };
 const hfHits = [];
+// «Hugging Face Spaces»: план поведения по каждому Space и журнал запросов
+const SPACES = {
+  'yisol-idm-vton': { version: '4.24.0', prefix: '', api: 'tryon', id: null, trigger: 25 },
+  'franciszzj-leffa': { version: '5.38.2', prefix: '/gradio_api', api: 'leffa_predict_vt', id: 2, trigger: 19 },
+  'multimodalart-catvton-zerogpu': { version: '5.49.1', prefix: '/gradio_api', api: 'submit_function', id: 2, trigger: 33, pathOnly: true },
+  'zhengchong-catvton': { broken: true },
+};
+const lite = { plan: {}, log: [] };
+const setLite = (plan) => { lite.plan = plan; lite.log = []; };
+const jpegSize = (buf) => { for (let i = 2; i < buf.length - 9; i++) if (buf[i] === 0xff && (buf[i + 1] === 0xc0 || buf[i + 1] === 0xc2)) return `${buf.readUInt16BE(i + 7)}x${buf.readUInt16BE(i + 5)}`; return '?'; };
+const sse = (msgs) => msgs.map((m) => `data: ${JSON.stringify(m)}\n\n`).join('');
+async function hfSpace(route) {
+  const req = route.request();
+  const u = new URL(req.url());
+  const sub = u.host.replace('.hf.space', '');
+  const sp = SPACES[sub];
+  const cors = { 'access-control-allow-origin': '*' };
+  const json = (o, st = 200) => route.fulfill({ status: st, contentType: 'application/json', headers: cors, body: JSON.stringify(o) });
+  if (req.method() === 'OPTIONS') return route.fulfill({ status: 200, headers: { ...cors, 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET,POST' }, body: 'OK' });
+  if (!sp || sp.broken) return route.fulfill({ status: 503, contentType: 'text/html', headers: cors, body: '<html>Runtime error</html>' });
+  const plan = lite.plan[sub] || 'ok';
+  const path = u.pathname;
+  lite.log.push({ sub, method: req.method(), path });
+  if (path === '/config') {
+    if (plan === 'rate') return route.fulfill({ status: 429, contentType: 'text/plain', headers: cors, body: 'Too Many Requests' });
+    const deps = [{ api_name: 'ex0', targets: [[3, 'click']] }, { api_name: 'ex1', targets: [[4, 'click']] }, { api_name: sp.api, targets: [[sp.trigger, 'click']] }];
+    if (sp.id != null) deps.forEach((d, i) => { d.id = i; });
+    return json({ version: sp.version, protocol: 'sse_v3', ...(sp.prefix ? { api_prefix: sp.prefix } : {}), root: `https://${u.host}`, dependencies: deps });
+  }
+  if (path === `${sp.prefix}/upload`) {
+    const body = req.postDataBuffer() || Buffer.alloc(0);
+    const parts = body.toString('latin1').split('name="files"').length - 1;
+    const start = body.indexOf(Buffer.from([0xff, 0xd8]));
+    lite.log.push({ sub, upload: parts, person: start >= 0 ? jpegSize(body.subarray(start)) : '?' });
+    return json(Array.from({ length: parts }, (_, i) => `/tmp/gradio/${sub}/file${i}.jpg`));
+  }
+  if (path === `${sp.prefix}/queue/join`) {
+    if (plan === 'protocol') return route.fulfill({ status: 404, contentType: 'application/json', headers: cors, body: '{"detail":"Not Found"}' });
+    const b = JSON.parse(req.postData() || '{}');
+    lite.log.push({ sub, join: { fn_index: b.fn_index, trigger_id: b.trigger_id, data: b.data, session: b.session_hash } });
+    return json({ event_id: 'ev-' + sub });
+  }
+  if (path === `${sp.prefix}/queue/data`) {
+    const ev = 'ev-' + sub;
+    const file = `/tmp/gradio/${sub}/result.jpg`;
+    const out = sp.pathOnly ? { path: file, url: null, meta: { _type: 'gradio.FileData' } } : { path: file, url: `https://${u.host}${sp.prefix}/file=${file}`, meta: { _type: 'gradio.FileData' } };
+    let msgs;
+    if (plan === 'fail') msgs = [{ msg: 'estimation', event_id: ev, rank: 0, queue_size: 1 }, { msg: 'process_completed', event_id: ev, success: false, output: { error: 'CUDA out of memory' } }];
+    else if (plan === 'quota') msgs = [{ msg: 'estimation', event_id: ev, rank: 0, queue_size: 1 }, { msg: 'process_completed', event_id: ev, success: false, output: { error: 'You have exceeded your GPU quota (60s requested vs. 30s left). Try again in 5:12:00' } }];
+    else msgs = [{ msg: 'estimation', event_id: ev, rank: 2, queue_size: 3, rank_eta: 6 }, { msg: 'process_starts', event_id: ev, eta: 20 }, { msg: 'heartbeat' }, { msg: 'progress', event_id: ev, progress_data: [{ index: 29, length: 30, unit: 'steps' }] }, { msg: 'process_completed', event_id: ev, success: true, output: { data: [out, null] } }, { msg: 'close_stream' }];
+    await new Promise((r) => setTimeout(r, plan === 'slow' ? 20000 : 900));
+    return route.fulfill({ status: 200, contentType: 'text/event-stream', headers: cors, body: sse(msgs) }).catch(() => {});
+  }
+  if (path.startsWith(`${sp.prefix}/file=`)) return route.fulfill({ status: 200, contentType: 'image/jpeg', headers: cors, body: RESULT });
+  if (path === `${sp.prefix}/cancel`) { lite.log.push({ sub, cancel: true }); return json({ ok: true }); }
+  return route.fulfill({ status: 404, headers: cors, body: 'not found' });
+}
 async function setup(ctx) {
   await ctx.addInitScript(FAKES);
   await Promise.all(['https://cdn.jsdelivr.net/npm/@gradio/client@1/+esm', 'https://esm.sh/@gradio/client@1'].map((u) => ctx.route(u, (r) => r.fulfill({ status: 200, contentType: 'application/javascript', headers: { 'access-control-allow-origin': '*' }, body: GRADIO }))));
@@ -98,6 +157,7 @@ async function setup(ctx) {
     r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ stage: status[space] || 'RUNNING', hardware: { current: 'zero-a10g' } }) });
   });
   await ctx.route('https://mock-hf.example/**', (r) => r.fulfill({ status: 200, contentType: 'image/jpeg', headers: { 'access-control-allow-origin': '*' }, body: RESULT }));
+  await ctx.route(/^https:\/\/[a-z0-9-]+\.hf\.space\//, hfSpace);
 }
 
 const browser = await pw.chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
@@ -141,20 +201,25 @@ await p.waitForSelector('.photo-fitted', { timeout: 15000 });
 ok((await p.textContent('.photo-badge')).includes('Предпросмотр') && (await p.textContent('.photo-ai-ok')).includes('не сгенерирована'), 'предпросмотр подписан как наложение, а не генерация');
 await p.screenshot({ path: `${OUT}/02-photo-preview.png`, fullPage: true });
 
-// генерация: IDM-VTON с очередью и прогрессом
-await plan({});
+// генерация: IDM-VTON напрямую (свой клиент Gradio): очередь → шаги → результат
+const joins = (sub) => lite.log.filter((x) => x.join && (!sub || x.sub === sub));
+const uploads = () => lite.log.filter((x) => x.upload);
+await plan({}); setLite({});
 await p.click('.pp-step .btn-ai');
 await p.waitForSelector('.ai-progress .ai-bar', { timeout: 8000 });
-await p.waitForTimeout(500);
+await p.waitForTimeout(300);
 const prog = await p.textContent('.ai-progress');
 await p.screenshot({ path: `${OUT}/03-progress.png` });
 ok(/IDM-VTON/.test(prog) && /Hugging Face/.test(prog) && (await p.locator('.ai-cancel').count()) === 1, `экран ожидания: модель, куда ушло фото, кнопка «Отменить» («${prog.replace(/\s+/g, ' ').slice(0, 90)}…»)`);
 await p.waitForSelector('.cam-result .compare', { timeout: 15000 });
-let g = await gr();
-const sub = g.submits[0] || {};
-ok(g.connects[0] && g.connects[0].space === 'yisol/IDM-VTON' && (g.connects[0].events || []).includes('status'), 'подключение к yisol/IDM-VTON со статусами очереди (events: status)');
-ok(sub.api === '/tryon' && sub.n === 7 && /obj:background,layers,composite:bg-blob/.test(sub.args[0]) && /^blob:image\/jpeg/.test(sub.args[1]) && sub.args[3] === 'boolean:true' && sub.args[5] === 'number:30', `фото и вещь отправлены в /tryon: ${(sub.args || []).join(' ; ').slice(0, 160)}`);
-ok(sub.person === '768x1024', `кадр человека 3:4 без искажений: ${sub.person}`);
+let j = joins('yisol-idm-vton')[0];
+const d0 = j && j.join.data;
+ok(j && j.join.fn_index === 2 && j.join.trigger_id === 25, `IDM-VTON (Gradio 4.24): функция /tryon найдена по конфигурации (fn_index ${j && j.join.fn_index}, кнопка ${j && j.join.trigger_id})`);
+ok(d0 && d0.length === 7 && d0[0].background && /^\/tmp\/gradio\//.test(d0[0].background.path) && d0[0].background.meta._type === 'gradio.FileData' && Array.isArray(d0[0].layers) && d0[1].path && typeof d0[2] === 'string' && d0[3] === true && d0[4] === false && d0[5] === 30 && d0[6] === 42,
+  `фото и вещь загружены и переданы в /tryon: ${JSON.stringify(d0).slice(0, 150)}…`);
+const up = uploads()[0] || {};
+ok(up.upload === 2 && up.person === '768x1024', `загрузка одной пачкой: ${up.upload} файла, кадр человека ${up.person} (3:4 без искажений)`);
+ok(!hfHits.some((h) => /\/host$/.test(h)) && !(await gr()).connects.length, 'без API huggingface.co/host и без библиотеки с CDN — напрямую к Space');
 const res = await p.textContent('.cam-result');
 ok(/AI-генерация · IDM-VTON/.test(res) && /Сгенерировано нейросетью/.test(res), 'результат подписан: AI-генерация · IDM-VTON');
 const img = await p.evaluate(() => { const i = document.querySelector('.cam-result .compare > img'); return { src: i.src.slice(0, 22), w: i.naturalWidth, h: i.naturalHeight }; });
@@ -163,35 +228,61 @@ ok((await p.locator('.cam-result a[download]').count()) === 1, 'кнопка «�
 await p.screenshot({ path: `${OUT}/04-result.png` });
 await p.click('.cam-result .cam-btn');
 
-// запасная модель: IDM-VTON падает → Leffa
-await plan({ 'yisol/IDM-VTON': 'fail' });
+// запасная модель: IDM-VTON вернул ошибку → Leffa (Gradio 5, префикс /gradio_api)
+setLite({ 'yisol-idm-vton': 'fail' });
 await p.click('.pp-step .btn-ai');
 await p.waitForSelector('.cam-result .compare', { timeout: 15000 });
-g = await gr();
-ok(g.submits.map((s) => s.space).join(',') === 'yisol/IDM-VTON,franciszzj/Leffa' && /Leffa/.test(await p.textContent('.cam-result .tag')), 'IDM-VTON ошибся → автоматически Leffa');
-ok(g.submits[1] && g.submits[1].api === '/leffa_predict_vt' && g.submits[1].args[6] === 'string:viton_hd' && g.submits[1].args[7] === 'string:upper_body', 'Leffa получает верные параметры для верха');
+j = joins('franciszzj-leffa')[0];
+ok(joins().map((x) => x.sub).join(',') === 'yisol-idm-vton,franciszzj-leffa' && /Leffa/.test(await p.textContent('.cam-result .tag')), 'IDM-VTON ошибся → автоматически Leffa');
+ok(j && j.join.fn_index === 2 && j.join.trigger_id === 19 && j.join.data[6] === 'viton_hd' && j.join.data[7] === 'upper_body' && lite.log.some((x) => x.sub === 'franciszzj-leffa' && x.path === '/gradio_api/upload'), 'Leffa: запросы с префиксом /gradio_api и верные параметры для верха');
 await p.click('.cam-result .cam-btn');
 
-// лимит GPU: остаток 30 с не хватит Leffa/CatVTON (по 120 с) — честное сообщение
-await plan({ 'yisol/IDM-VTON': 'quota' });
+// лимит GPU: остаток 30 с не хватит Leffa/CatVTON (по 120 с) — понятная панель, а не «сервер спит»
+setLite({ 'yisol-idm-vton': 'quota' });
 await p.click('.pp-step .btn-ai');
-const qt = await toastText();
-g = await gr();
-ok(/лимит/i.test(qt) && /5:12:00/.test(qt) && g.submits.length === 1, `лимит ZeroGPU: «${qt.slice(0, 120)}…», другие модели не дёргаем`);
-await p.waitForTimeout(400);
+await p.waitForSelector('.ai-error', { timeout: 10000 });
+let et = await p.textContent('.ai-error');
+ok(/лимит/i.test(et) && /5:12:00/.test(et) && /IDM-VTON — дневной лимит/.test(et) && joins().length === 1, `лимит ZeroGPU: «${et.replace(/\s+/g, ' ').slice(0, 110)}…», другие модели не дёргаем`);
+ok((await p.locator('.ai-error button:has-text("Повторить")').count()) === 1 && (await p.locator('.ai-error button:has-text("Больше бесплатных генераций")').count()) === 1, 'в панели ошибки: «Повторить» и «Больше бесплатных генераций» (свой токен)');
+await p.click('.ai-error .ai-recheck');
+ok(/30s left/.test(await p.textContent('.ai-error')), 'технические подробности раскрываются (ответ Hugging Face как есть)');
+await p.screenshot({ path: `${OUT}/04b-error.png` });
+// «Повторить» после того, как лимит появился
+setLite({});
+await p.click('.ai-error button:has-text("Повторить")');
+await p.waitForSelector('.cam-result .compare', { timeout: 15000 });
+ok(true, '«Повторить» запускает генерацию заново и показывает результат');
+await p.click('.cam-result .cam-btn');
+
+// мобильный интернет: Hugging Face отвечает 429 → честная причина и совет
+setLite({ 'yisol-idm-vton': 'rate', 'franciszzj-leffa': 'rate', 'multimodalart-catvton-zerogpu': 'rate' });
+await p.click('.pp-step .btn-ai');
+await p.waitForSelector('.ai-error', { timeout: 15000 });
+et = await p.textContent('.ai-error');
+ok(/ограничил бесплатные запросы из вашей сети/.test(et) && /токен/.test(et) && /Wi-Fi/.test(et), `429 с мобильной сети: «${et.replace(/\s+/g, ' ').slice(0, 100)}…»`);
+await p.click('.ai-error .ai-cancel');
+
+// свой клиент не понял ответ Space → запасной официальный клиент Gradio
+setLite({ 'yisol-idm-vton': 'protocol' });
+await plan({});
+await p.click('.pp-step .btn-ai');
+await p.waitForSelector('.cam-result .compare', { timeout: 15000 });
+const g0 = await gr();
+ok(g0.connects[0] && g0.connects[0].space === 'yisol/IDM-VTON' && (g0.connects[0].events || []).includes('status'), 'если API Space другой — запасной клиент @gradio/client (со статусами очереди)');
+await p.click('.cam-result .cam-btn');
 
 // отмена
-await plan({ 'yisol/IDM-VTON': 'slow' });
+setLite({ 'yisol-idm-vton': 'slow' });
 await p.click('.pp-step .btn-ai');
 await p.waitForSelector('.ai-cancel', { timeout: 8000 });
-await p.waitForTimeout(600);
-await p.click('.ai-cancel');
+await p.waitForTimeout(1500);
+await p.click('.ai-progress .ai-cancel');
 await p.waitForSelector('.ai-progress', { state: 'detached', timeout: 5000 });
 const ct = await toastText();
-g = await gr();
-ok(/отменена/i.test(ct) && g.cancels >= 1 && !(await p.locator('.cam-result').count()), 'генерацию можно отменить — страница не зависает');
+await p.waitForTimeout(300);
+ok(/отменена/i.test(ct) && !(await p.locator('.cam-result').count()) && lite.log.some((x) => x.cancel), 'генерацию можно отменить — запрос отмены уходит в Space, страница не зависает');
 
-// каталог без перезагрузки: джинсы → Leffa (низ) → CatVTON (зеркало)
+// каталог без перезагрузки: джинсы → Leffa (низ) → CatVTON (рабочее зеркало)
 const id0 = await p.evaluate(() => window.__pageId);
 await p.click('.toc-cats button:has-text("Джинсы")');
 await p.waitForTimeout(600);
@@ -200,11 +291,13 @@ await p.waitForTimeout(800);
 const name = await p.textContent('.top-title');
 ok(/джинс/i.test(name) && (await p.evaluate(() => window.__pageId)) === id0, `вещь сменилась из каталога без перезагрузки: ${name}`);
 ok(/(сом|KGS)/.test(await p.textContent('.top-info')) && (await p.locator('.top-info .size-btn').count()) > 2 && (await p.locator('.top-info .top-link').count()) === 1, 'у вещи видны цена, размеры, цвета и ссылка «Открыть страницу товара»');
-await plan({ 'franciszzj/Leffa': 'fail' });
+setLite({ 'franciszzj-leffa': 'fail' });
 await p.click('.pp-step .btn-ai');
 await p.waitForSelector('.cam-result .compare', { timeout: 15000 });
-g = await gr();
-ok(g.submits.map((s) => s.space).join(',') === 'franciszzj/Leffa,multimodalart/CatVTON-zerogpu' && g.submits[1].args[2] === 'string:lower', `джинсы: Leffa ошибся → CatVTON на рабочем зеркале (${g.submits.map((s) => s.space).join(' → ')})`);
+const seq = joins().map((x) => x.sub).join(' → ');
+j = joins('multimodalart-catvton-zerogpu')[0];
+ok(seq === 'franciszzj-leffa → multimodalart-catvton-zerogpu' && j.join.data[2] === 'lower' && !lite.log.some((x) => x.sub === 'zhengchong-catvton'), `джинсы: Leffa ошибся → CatVTON на рабочем зеркале, сломанный официальный пропущен (${seq})`);
+ok(/(CatVTON)/.test(await p.textContent('.cam-result .tag')) && (await p.evaluate(() => document.querySelector('.cam-result .compare > img').naturalWidth)) === 768, 'результат по пути файла (без url) собран правильно: /gradio_api/file=…');
 await p.click('.cam-result .cam-btn');
 await p.screenshot({ path: `${OUT}/05-catalog.png`, fullPage: true });
 
@@ -220,7 +313,7 @@ await p.waitForTimeout(700);
 const line = await p.textContent('.cam-line');
 ok((await p.evaluate(() => window.__pageId)) === id0 && /(сом|KGS)/.test(line), `в камере вещь меняется из каталога, видны бренд, название и цена: ${line.replace(/\s+/g, ' ').slice(0, 70)}`);
 await p.screenshot({ path: `${OUT}/06-camera-catalog.png` });
-await plan({});
+setLite({});
 await p.click('.cam-action.ai');
 await p.waitForSelector('.cam-result .compare', { timeout: 15000 });
 ok((await p.locator('.cam-result .look-animate').count()) === 1, 'AI-фото из камеры: результат и кнопка «Оживить в камере»');

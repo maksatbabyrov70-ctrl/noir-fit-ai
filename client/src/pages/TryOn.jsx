@@ -9,7 +9,7 @@ import { TryOnEngine, garmentForAi, GROUP } from '../lib/tryon-engine.js';
 import { media, isDemo } from '../lib/format.js';
 import { startTryOnHere } from '../lib/tryon-start.js';
 import { vtonSupports } from '../lib/vton.js';
-import AiProgress, { useAiGenerate, useVtonError } from '../components/AiProgress.jsx';
+import AiProgress, { useAiGenerate, useVtonError, AiError } from '../components/AiProgress.jsx';
 import { TryOnCatalog, TryOnProduct, ModeSwitch } from '../components/TryOnCatalog.jsx';
 import { useLiveAI, LiveLayer, LiveSettings, LiveButton, useGarmentDrop, DropPill, useAiLook, AiLookLayer } from '../components/LiveAI.jsx';
 import PhotoTryOn, { AiResult } from './PhotoTryOn.jsx';
@@ -309,8 +309,10 @@ export function MobileTryOn({ params }) {
       return;
     }
     const personSrc = engine.current.rawFrame();
-    const r = await gen.run({ personSrc, product, color, custom, hint: engine.current.poseHint() });
-    if (!r) return;
+    const r = await gen.run({ personSrc, product, color, custom, hint: engine.current.poseHint(), facing });
+    if (r) await finishAi(r, facing);
+  };
+  const finishAi = async (r, facing) => {
     let saved = {};
     if (!r.remote) { try { saved = await post(`/api/m/${params.token}/results`, { image: r.image, productId: product.id, colorId: color.id }); } catch { /* показываем и без сохранения */ } }
     setResult({ ...saved, ...r, kind: 'ai', facing });
@@ -405,6 +407,7 @@ export function MobileTryOn({ params }) {
       </div>
 
       {aiBusy && <AiProgress image={gen.shot || null} stage={gen.busy ? gen.stage : { stage: 'generating', model: 'FASHN AI', expected: 20 }} onCancel={gen.busy ? gen.cancel : null} />}
+      <AiError gen={gen} onRetry={(r) => finishAi(r, (gen.lastParams() || {}).facing)} />
       {!liveAI.live && <AiLookLayer look={aiLook} ai={liveAI} garment={garmentNow} />}
       <AiResult result={result} product={product} onClose={() => setResult(null)} onBuy={custom ? null : buy}>
         {result && result.facing && !result.remote && ['top', 'dress'].includes(GROUP[custom ? custom.type : product.type]) && (

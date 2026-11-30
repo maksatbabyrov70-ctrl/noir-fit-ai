@@ -89,33 +89,90 @@ export function useVtonError() {
 }
 
 /**
- * Генерация с отменой: run(params) → результат или null (если отменили/ошибка — тост уже показан).
- * state: { busy, stage, shot }
+ * Генерация с отменой: run(params) → результат или null.
+ * Ошибка не прячется в короткий тост: gen.error показывается панелью <AiError gen={gen} />
+ * с причинами по каждой модели и кнопками «Повторить» / «Свой токен».
+ * state: { busy, stage, shot, error }
  */
 export function useAiGenerate() {
   const { t, toast } = useApp();
-  const vErr = useVtonError();
-  const [state, setState] = useState({ busy: false, stage: null, shot: null });
+  const [state, setState] = useState({ busy: false, stage: null, shot: null, error: null });
   const ctl = useRef(null);
+  const last = useRef(null);
   const run = useCallback(async (params) => {
     if (ctl.current) ctl.current.abort();
     const ac = new AbortController();
     ctl.current = ac;
-    setState({ busy: true, stage: { stage: 'check' }, shot: params.shot || params.personSrc });
+    last.current = params;
+    setState({ busy: true, stage: { stage: 'check' }, shot: params.shot || params.personSrc, error: null });
+    let error = null;
     try {
       const r = await freeTryOn({ ...params, signal: ac.signal, onStatus: (st) => { if (ctl.current === ac) setState((s) => (s.busy ? { ...s, stage: st } : s)); } });
       return ac.signal.aborted ? null : r;
     } catch (e) {
       if (e && e.code === 'VTON_CANCELLED') toast(t('vton.cancelled'));
-      else if (!ac.signal.aborted) toast(vErr(e), 'error');
+      else if (!ac.signal.aborted) error = e;
       return null;
     } finally {
-      if (ctl.current === ac) { ctl.current = null; setState({ busy: false, stage: null, shot: null }); }
+      if (ctl.current === ac) { ctl.current = null; setState({ busy: false, stage: null, shot: null, error }); }
     }
-  }, [t, toast, vErr]);
+  }, [t, toast]);
   const cancel = useCallback(() => { if (ctl.current) ctl.current.abort(); }, []);
+  const clearError = useCallback(() => setState((s) => ({ ...s, error: null })), []);
   useEffect(() => () => { if (ctl.current) ctl.current.abort(); }, []);
-  return { ...state, run, cancel };
+  return { ...state, run, cancel, clearError, lastParams: () => last.current };
+}
+
+/** Короткая причина по одной модели */
+const reasonKey = (code) => ({
+  VTON_QUOTA: 'vton.why.quota', VTON_RATE: 'vton.why.rate', VTON_DOWN: 'vton.why.down', VTON_NETWORK_FAIL: 'vton.why.net',
+  VTON_TIMEOUT: 'vton.why.timeout', VTON_TOKEN: 'vton.why.token', VTON_PROTOCOL: 'vton.why.down',
+}[code] || 'vton.why.failed');
+
+/**
+ * Панель ошибки AI-генерации: что случилось, причина по каждой модели (с техническими деталями),
+ * что делать дальше. onRetry(result) получает результат повторной генерации.
+ */
+export function AiError({ gen, onRetry }) {
+  const { t, errText } = useApp();
+  const [tokenOpen, setTokenOpen] = useState(false);
+  const [more, setMore] = useState(false);
+  const e = gen.error;
+  if (!e && !tokenOpen) return null;
+  const retry = async () => {
+    const p = gen.lastParams();
+    gen.clearError();
+    if (!p) return;
+    const r = await gen.run(p);
+    if (r && onRetry) onRetry(r);
+  };
+  const tips = !e ? [] : e.code === 'VTON_RATE' || e.code === 'VTON_QUOTA' ? ['vton.tip.token', 'vton.tip.wifi', 'vton.tip.live']
+    : e.code === 'VTON_NETWORK_FAIL' ? ['vton.tip.net', 'vton.tip.live'] : e.code === 'VTON_TOKEN' ? ['vton.tip.tokenFix'] : ['vton.tip.later', 'vton.tip.live'];
+  return (
+    <>
+      {e && (
+        <div className="ai-progress ai-error" role="alertdialog" aria-label={t('vton.errTitle')}>
+          <div className="ai-progress-card">
+            <strong>{t('vton.errTitle')}</strong>
+            <p className="ai-error-main">{errText(e)}{e.quota && e.quota.retryIn ? ` ${t('vton.retryIn', { time: e.quota.retryIn })}` : ''}</p>
+            {Array.isArray(e.tried) && e.tried.length > 0 && (
+              <ul className="ai-error-list">
+                {e.tried.map((x, i) => <li key={i}><b>{x.model}</b> — {t(reasonKey(x.code))}{more && x.detail ? <small>{x.detail}</small> : null}</li>)}
+              </ul>
+            )}
+            {Array.isArray(e.tried) && e.tried.some((x) => x.detail) && <button type="button" className="ai-recheck" onClick={() => setMore(!more)}>{more ? t('vton.lessInfo') : t('vton.moreInfo')}</button>}
+            <ul className="ai-error-tips">{tips.map((k) => <li key={k}>{t(k)}</li>)}</ul>
+            <div className="ai-error-actions">
+              <button type="button" className="btn btn-light btn-sm" onClick={retry}>{t('common.retry')}</button>
+              {(e.code === 'VTON_RATE' || e.code === 'VTON_QUOTA' || e.code === 'VTON_TOKEN' || !hfToken.get()) && <button type="button" className="btn btn-glass btn-sm" onClick={() => setTokenOpen(true)}>{hfToken.get() ? t('hf.on') : t('hf.more')}</button>}
+              <button type="button" className="ai-cancel" onClick={gen.clearError}>{t('common.close')}</button>
+            </div>
+          </div>
+        </div>
+      )}
+      <HfTokenModal open={tokenOpen} onClose={() => setTokenOpen(false)} />
+    </>
+  );
 }
 
 /** Живой статус нейросетей Hugging Face (проверяется на самом сайте Hugging Face) */

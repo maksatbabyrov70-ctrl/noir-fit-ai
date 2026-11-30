@@ -9,7 +9,7 @@ import { IconClose, IconMinus, IconHeart, IconHeartFill, IconDownload, IconQr, I
 import { navigate } from '../lib/router.jsx';
 import { vtonSupports } from '../lib/vton.js';
 import { garmentForAi } from '../lib/tryon-engine.js';
-import AiProgress, { Compare, useAiGenerate, useVtonError } from './AiProgress.jsx';
+import AiProgress, { Compare, useAiGenerate, useVtonError, AiError } from './AiProgress.jsx';
 import { TryOnCatalog } from './TryOnCatalog.jsx';
 import { useLiveAI, LiveLayer, LiveSettings, LiveButton, useGarmentDrop, DropPill, useAiLook, AiLookLayer } from './LiveAI.jsx';
 
@@ -129,8 +129,10 @@ export default function TryOnWidget({ product: pageProduct, color: pageColor, on
       } catch (e) { toast(vErr(e), 'error'); } finally { setAiBusy(false); }
       return;
     }
-    const r = await gen.run({ personSrc: personImage, product, color, custom, hint: engine.current.poseHint() });
-    if (!r) return;
+    const r = await gen.run({ personSrc: personImage, product, color, custom, hint: engine.current.poseHint(), facing });
+    if (r) await finishAi(r, facing);
+  };
+  const finishAi = async (r, facing) => {
     let saved = {};
     if (!r.remote) {
       try {
@@ -210,6 +212,7 @@ export default function TryOnWidget({ product: pageProduct, color: pageColor, on
             </div>
           )}
           <div className="tow-foot">{custom ? <><span>NOIR FIT AI</span> {t('drop.custom')}</> : <><span>{product.brand.name}</span> {tr(product.name)} · {tr(color.name)}</>}</div>
+          <AiError gen={gen} onRetry={(r) => finishAi(r, (gen.lastParams() || {}).facing)} />
           {(aiBusy || gen.busy) && <AiProgress image={gen.shot || null} stage={gen.busy ? gen.stage : { stage: 'generating', model: 'FASHN AI', expected: 20 }} onCancel={gen.busy ? gen.cancel : null} />}
           {shot && (
             <div className={`tow-shot ${shot.kind === 'ai' ? 'is-ai' : ''}`}>

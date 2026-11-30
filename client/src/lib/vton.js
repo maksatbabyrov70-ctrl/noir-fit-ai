@@ -18,6 +18,7 @@
  */
 import { GROUP, loadImage, prepareProductPhoto } from './tryon-engine.js';
 import { media } from './format.js';
+import * as lite from './gradio-lite.js';
 
 const CLIENT_URLS = ['https://cdn.jsdelivr.net/npm/@gradio/client@1/+esm', 'https://esm.sh/@gradio/client@1'];
 const HF_API = 'https://huggingface.co/api/spaces/';
@@ -189,7 +190,59 @@ function classify(msg) {
 }
 
 /* ---------- запуск одной нейросети на одном Space ---------- */
-async function runOnSpace(space, key, lib, input, { onStatus, signal, timeoutMs, token }) {
+
+/** Основной путь: свой клиент напрямую к *.hf.space (без API huggingface.co, без cookies) */
+async function runLite(space, key, input, { onStatus, signal, timeoutMs, token }) {
+  const m = VTON_MODELS[key];
+  const t0 = Date.now();
+  const base = { model: m.name, space, expected: m.expect, startedAt: t0 };
+  const map = (x) => {
+    if (!x || !x.code) return err('VTON_FAILED', { detail: String((x && x.message) || x), model: m.name, space });
+    const detail = x.detail || x.message;
+    switch (x.code) {
+      case 'CANCELLED': return err('VTON_CANCELLED');
+      case 'RATE': return err('VTON_RATE', { detail, model: m.name, space });
+      case 'AUTH': return err(token ? 'VTON_TOKEN' : 'VTON_DOWN', { detail, model: m.name, space });
+      case 'DOWN': return err('VTON_DOWN', { detail, model: m.name, space });
+      case 'NET': return err('VTON_NETWORK_FAIL', { detail, model: m.name, space });
+      case 'TIMEOUT': return err(genAt ? 'VTON_TIMEOUT' : 'VTON_DOWN', { detail, model: m.name, space });
+      case 'PROTOCOL': return err('VTON_PROTOCOL', { detail, model: m.name, space });
+      default: {
+        const code = classify(detail);
+        return err(code === 'VTON_NETWORK_FAIL' ? 'VTON_FAILED' : code, { detail, model: m.name, space, quota: code === 'VTON_QUOTA' ? parseQuota(detail) : null });
+      }
+    }
+  };
+  let genAt = 0;
+  onStatus({ ...base, stage: 'connect' });
+  let app, data;
+  try {
+    app = await lite.connect(space, { token, signal });
+    data = await lite.predict(app, m.api, (f) => m.args({ ...input, f }), {
+      signal, timeout: timeoutMs,
+      onEvent: (ev) => {
+        if (ev.stage === 'generating' && !genAt) genAt = Date.now();
+        onStatus({ ...base, ...ev, genAt: genAt || undefined });
+      },
+    });
+  } catch (x) { throw map(x); }
+  const url = lite.fileUrl(app, data && data[0]);
+  if (!url) throw err('VTON_FAILED', { detail: 'empty result', model: m.name, space });
+  onStatus({ ...base, stage: 'download', progress: 1, genAt });
+  return { url, model: m.name, space, seconds: Math.round((Date.now() - t0) / 1000) };
+}
+
+/** Запасной путь: официальный клиент @gradio/client (если свой не понял ответ Space) */
+async function runOnSpace(space, key, input, ctx) {
+  try { return await runLite(space, key, input, ctx); } catch (x) {
+    if (x.code !== 'VTON_PROTOCOL') throw x;
+    let lib;
+    try { lib = await gradio(); } catch { throw x; }
+    return runSdk(space, key, lib, input, ctx);
+  }
+}
+
+async function runSdk(space, key, lib, input, { onStatus, signal, timeoutMs, token }) {
   const m = VTON_MODELS[key];
   const t0 = Date.now();
   const base = { model: m.name, space, expected: m.expect, startedAt: t0 };
@@ -270,7 +323,7 @@ export async function freeTryOn({ personSrc, product, color, custom = null, hint
   if (!order) throw err('VTON_UNSUPPORTED');
   onStatus({ stage: 'check' });
   const token = hfToken.get();
-  const [lib, person, garment, layer] = await Promise.all([gradio(), personBlob(personSrc, hint), custom ? custom.blob : garmentBlob(product, color), blank()]);
+  const [person, garment, layer] = await Promise.all([personBlob(personSrc, hint), custom ? custom.blob : garmentBlob(product, color), blank()]);
   if (signal && signal.aborted) throw err('VTON_CANCELLED');
   const desc = custom ? 'garment' : `${(product.brand && product.brand.name) || ''} ${TYPE_EN[product.type] || 'garment'}`.trim();
   const input = { person: person.blob, garment, layer, desc, grp };
@@ -284,12 +337,12 @@ export async function freeTryOn({ personSrc, product, color, custom = null, hint
   let lastErr = null, res = null, quotaLeft = null;
   for (const { key, spaces } of plan) {
     const m = VTON_MODELS[key];
-    if (!spaces.length) { tried.push({ model: m.name, code: 'VTON_DOWN' }); continue; }
-    if (quotaLeft != null && m.gpu > quotaLeft) { tried.push({ model: m.name, code: 'VTON_QUOTA' }); continue; }
+    if (!spaces.length) { tried.push({ model: m.name, code: 'VTON_DOWN', detail: 'Space сломан (статус на Hugging Face)' }); continue; }
+    if (quotaLeft != null && m.gpu > quotaLeft) { tried.push({ model: m.name, code: 'VTON_QUOTA', detail: `нужно ${m.gpu} с GPU, осталось ${quotaLeft} с` }); continue; }
     for (const space of spaces) {
       for (let attempt = 0; attempt < 2 && !res; attempt++) {
         try {
-          res = await runOnSpace(space, key, lib, input, { onStatus, signal, timeoutMs, token });
+          res = await runOnSpace(space, key, input, { onStatus, signal, timeoutMs, token });
         } catch (e) {
           if (e.code === 'VTON_CANCELLED') throw e;
           lastErr = e;
@@ -305,14 +358,18 @@ export async function freeTryOn({ personSrc, product, color, custom = null, hint
       }
     }
     if (res) break;
-    tried.push({ model: m.name, code: lastErr ? lastErr.code : 'VTON_DOWN' });
+    tried.push({ model: m.name, code: lastErr ? lastErr.code : 'VTON_DOWN', detail: lastErr ? lastErr.detail || '' : 'Space сломан (статус на Hugging Face)' });
+    if (lastErr && (lastErr.code === 'VTON_TOKEN')) break; // токен не подошёл — другие модели откажут так же
     onStatus({ stage: 'next', model: m.name });
   }
   if (!res) {
     const e = lastErr || err('VTON_DOWN');
-    if (tried.length && tried.every((x) => x.code === 'VTON_DOWN')) e.code = 'VTON_DOWN';
-    if (e.code === 'VTON_NETWORK_FAIL') e.code = 'VTON_DOWN';
+    const codes = tried.map((x) => x.code);
+    if (codes.length && codes.every((c) => c === 'VTON_RATE')) e.code = 'VTON_RATE';
+    else if (codes.length && codes.every((c) => c === 'VTON_DOWN' || c === 'VTON_NETWORK_FAIL' || c === 'VTON_PROTOCOL')) e.code = codes.includes('VTON_NETWORK_FAIL') ? 'VTON_NETWORK_FAIL' : 'VTON_DOWN';
+    if (e.code === 'VTON_PROTOCOL') e.code = 'VTON_DOWN';
     e.tried = tried;
+    console.warn('[NOIR AI]', e.code, tried); // для диагностики в консоли браузера
     throw e;
   }
   try {

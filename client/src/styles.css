@@ -1435,3 +1435,18 @@ h1 { font-size: clamp(36px, 4.6vw, 64px); }
 /* сетки не растягиваются по ширине прокручиваемых рядов */
 .pp-step, .cam-page .cam-sheet, .toc, .top-info { grid-template-columns: minmax(0, 1fr); }
 .pp-step > *, .cam-page .cam-sheet > * { min-width: 0; }
+/* ошибка AI-генерации: причина по каждой модели и что делать */
+.ai-error { background: rgba(6, 6, 8, .82); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.ai-error .ai-progress-card { max-width: min(400px, 92%); align-items: stretch; text-align: left; gap: 12px; max-height: 88vh; overflow-y: auto; }
+.ai-error .ai-progress-card > strong { min-height: 0; display: block; font-size: 18px; }
+.ai-error-main { margin: 0; font-size: 14px; line-height: 1.45; color: rgba(255, 255, 255, .88); }
+.ai-error-list, .ai-error-tips { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 13px; line-height: 1.4; }
+.ai-error-list li { padding: 8px 10px; border-radius: 10px; background: rgba(255, 255, 255, .06); color: rgba(255, 255, 255, .82); }
+.ai-error-list li small { display: block; margin-top: 4px; font-size: 11.5px; color: rgba(255, 255, 255, .5); word-break: break-word; }
+.ai-error-tips li { padding-left: 14px; position: relative; color: rgba(255, 255, 255, .7); }
+.ai-error-tips li::before { content: ""; position: absolute; left: 2px; top: .55em; width: 5px; height: 5px; border-radius: 50%; background: #6d86ff; }
+.ai-error-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ai-error .ai-recheck { justify-self: start; text-align: left; }
+.ai-error .ai-cancel { margin: 0 0 0 auto; }
+.ai-error .ai-progress-card > * { flex-shrink: 0; }
+.ai-error .ai-progress-card { padding: 20px; }

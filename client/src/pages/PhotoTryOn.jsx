@@ -4,7 +4,7 @@ import { Link, navigate } from '../lib/router.jsx';
 import { post, fileToDataUrl } from '../lib/api.js';
 import { media } from '../lib/format.js';
 import { vtonSupports, hfToken } from '../lib/vton.js';
-import AiProgress, { Compare, useAiGenerate, AiStatus, HfTokenModal, useVtonError } from '../components/AiProgress.jsx';
+import AiProgress, { Compare, useAiGenerate, AiStatus, HfTokenModal, useVtonError, AiError } from '../components/AiProgress.jsx';
 import { TryOnCatalog, TryOnProduct, ModeSwitch } from '../components/TryOnCatalog.jsx';
 import { GROUP, loadImage, garmentSource, garmentPreview, fitOnPhoto, garmentForAi } from '../lib/tryon-engine.js';
 import { IconBack, IconCamera, IconDownload, IconBag, IconClose, IconImage, IconSpark } from '../components/Icons.jsx';
@@ -171,7 +171,9 @@ export default function PhotoTryOn({ token, product: initial, onExit, onLive = n
       return;
     }
     const r = await gen.run({ personSrc: photo.src, product, color, hint: auto.pose || null });
-    if (!r) return;
+    if (r) await finishAi(r);
+  };
+  const finishAi = async (r) => {
     const saved = r.remote ? {} : await saveResult(r.image);
     setResult({ ...saved, ...r, kind: 'ai' });
   };
@@ -257,6 +259,7 @@ export default function PhotoTryOn({ token, product: initial, onExit, onLive = n
         </div>
       </div>
       {(gen.busy || busy === 'ai') && <AiProgress image={photo.src} stage={gen.busy ? gen.stage : { stage: 'generating', model: 'FASHN AI', expected: 20 }} onCancel={gen.busy ? gen.cancel : null} />}
+      <AiError gen={gen} onRetry={finishAi} />
       <AiResult result={result} product={product} onClose={() => setResult(null)} onBuy={buy} />
       <HfTokenModal open={tokenOpen} onClose={() => setTokenOpen(false)} />
     </div>
