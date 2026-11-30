@@ -20,7 +20,7 @@ const t = (c, m) => { console.log(c ? '  ✓' : '  ✗', m); if (!c) fails++; };
 for (let i = 0; i < 50; i++) { try { await fetch(B + '/api/health'); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
 try {
   const meta = (await req('/api/meta')).body;
-  t(meta.brands.length >= 8 && meta.categories.map((c) => c.slug).join() === 'hoodies,sweaters,tshirts', 'бренды и категории: только верх — худи, свитшоты и свитеры, футболки');
+  t(meta.brands.length >= 8 && meta.categories.map((c) => c.slug).join() === 'sweaters,sweatshirts,tshirts,hoodies', 'бренды и категории: только верх — свитеры, свитшоты, футболки, худи');
   const nike = (await req('/api/brands/nike')).body;
   t(nike.items.every((p) => p.brand.slug === 'nike'), 'бренд содержит только свои товары');
   const all = (await req('/api/products?limit=60')).body.items;

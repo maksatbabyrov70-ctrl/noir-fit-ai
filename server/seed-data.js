@@ -32,9 +32,10 @@ const SIZES = {
 };
 
 const CATEGORIES = [
-  ['hoodies', 'Худи', 'Худилер', 'Hoodies'],
-  ['sweaters', 'Свитшоты и свитеры', 'Свитшоттор жана свитерлер', 'Sweatshirts & sweaters'],
+  ['sweaters', 'Свитеры', 'Свитерлер', 'Sweaters'],
+  ['sweatshirts', 'Свитшоты', 'Свитшоттор', 'Sweatshirts'],
   ['tshirts', 'Футболки', 'Футболкалар', 'T-shirts'],
+  ['hoodies', 'Худи', 'Худилер', 'Hoodies'],
 ];
 
 const BRANDS = [
@@ -66,6 +67,10 @@ const BRANDS = [
     d: ['Американский outdoor-бренд: пуховик Nuptse и экипировка для гор.', 'Америкалык outdoor бренди: Nuptse пуховиги жана тоо жабдуулары.', 'American outdoor brand: the Nuptse puffer and mountain gear.'] },
   { slug: 'zara', name: 'Zara', country: 'Spain', founded: 1975, accent: '#d9d2c5',
     d: ['Испанский fashion-бренд группы Inditex.', 'Inditex тобундагы испан fashion-бренди.', 'Spanish fashion brand from the Inditex group.'] },
+  { slug: 'tommy-hilfiger', name: 'Tommy Hilfiger', country: 'USA', founded: 1985, accent: '#e8e8e8',
+    d: ['Американский бренд, основанный Томми Хилфигером в Нью-Йорке в 1985 году: классический стиль преппи, худи, свитшоты и трикотаж с вышитым логотипом.',
+      'Томми Хилфигер 1985-жылы Нью-Йоркто негиздеген америкалык бренд: классикалык преппи стили, логотип сайылган худилер, свитшоттор жана трикотаж.',
+      'American brand founded by Tommy Hilfiger in New York in 1985: classic preppy style, hoodies, sweatshirts and knitwear with the embroidered logo.'] },
 ];
 
 /*
@@ -85,7 +90,7 @@ const PRODUCTS = [
   { brand: 'hm', cat: 'tshirts', gender: 'men', type: 'tshirt', en: 'H&M Regular Fit T-shirt', ru: 'Футболка H&M Regular Fit', ky: 'H&M Regular Fit футболкасы', price: 990, colors: [['white', PX(9775889, 'SHVETS production', 'similar')], ['black']], sizes: 'apparel', isNew: 0, pop: 78, mat: 'cotton' },
   // --- Худи ---
   { brand: 'nike', cat: 'hoodies', gender: 'men', type: 'hoodie', en: 'Nike Sportswear Club Fleece Full-Zip Hoodie', ru: 'Худи на молнии Nike Sportswear Club Fleece', ky: 'Nike Sportswear Club Fleece сыдырмалуу худиси', price: 6990, colors: [['red', PX(7741187, 'Vally Thutlwe', 'brand')], ['black']], sizes: 'apparel', isNew: 0, pop: 86, mat: 'fleece' },
-  { brand: 'nike', cat: 'sweaters', gender: 'men', type: 'longsleeve', en: 'Nike Sportswear Club Fleece Crew', ru: 'Свитшот Nike Sportswear Club Fleece', ky: 'Nike Sportswear Club Fleece свитшоту', price: 5490, colors: [['orange', PX(2905719, 'Julian Nielsen', 'brand')], ['grey']], sizes: 'apparel', isNew: 1, pop: 72, mat: 'fleece' },
+  { brand: 'nike', cat: 'sweatshirts', gender: 'men', type: 'longsleeve', en: 'Nike Sportswear Club Fleece Crew', ru: 'Свитшот Nike Sportswear Club Fleece', ky: 'Nike Sportswear Club Fleece свитшоту', price: 5490, colors: [['orange', PX(2905719, 'Julian Nielsen', 'brand')], ['grey']], sizes: 'apparel', isNew: 1, pop: 72, mat: 'fleece' },
   { brand: 'champion', cat: 'hoodies', gender: 'men', type: 'hoodie', en: 'Champion Reverse Weave Hoodie', ru: 'Худи Champion Reverse Weave', ky: 'Champion Reverse Weave худиси', price: 6490, colors: [['white', PX(6311503, 'Monstera Production', 'similar')], ['grey']], sizes: 'apparel', isNew: 0, pop: 79, mat: 'fleece' },
   { brand: 'adidas', cat: 'hoodies', gender: 'men', type: 'hoodie', en: 'adidas Adicolor Essentials Trefoil Hoodie', ru: 'Худи adidas Adicolor Essentials Trefoil', ky: 'adidas Adicolor Essentials Trefoil худиси', price: 5990, colors: [['black', PX(6311502, 'Monstera Production', 'similar')], ['white']], sizes: 'apparel', isNew: 0, pop: 81, mat: 'fleece' },
   { brand: 'uniqlo', cat: 'hoodies', gender: 'men', type: 'hoodie', en: 'UNIQLO Sweat Pullover Hoodie', ru: 'Худи UNIQLO Sweat Pullover', ky: 'UNIQLO Sweat Pullover худиси', price: 2990, colors: [['mint', PX(9775733, '', 'similar')], ['grey']], sizes: 'apparel', isNew: 1, pop: 64, mat: 'fleece' },
@@ -107,11 +112,22 @@ const PRODUCTS = [
   { brand: 'the-north-face', cat: 'hoodies', gender: 'men', type: 'hoodie', en: 'The North Face Drew Peak Hoodie', ru: 'Худи The North Face Drew Peak', ky: 'The North Face Drew Peak худиси', price: 6990, colors: [['grey', PX(6311719, 'Monstera Production', 'similar')]], sizes: 'apparel', isNew: 0, pop: 80, mat: 'fleece' },
   { brand: 'nike', cat: 'hoodies', gender: 'men', type: 'hoodie', en: 'Nike Sportswear Club Fleece Pullover Hoodie', ru: 'Худи Nike Sportswear Club Fleece', ky: 'Nike Sportswear Club Fleece худиси', price: 5990, colors: [['white', PX(8217419, 'MART PRODUCTION', 'similar')]], sizes: 'apparel', isNew: 0, pop: 87, mat: 'fleece' },
   { brand: 'hm', cat: 'hoodies', gender: 'men', type: 'hoodie', en: 'H&M Relaxed Fit Hoodie', ru: 'Худи H&M Relaxed Fit', ky: 'H&M Relaxed Fit худиси', price: 2290, colors: [['pink', PX(8422783, 'Pavel Danilyuk', 'similar')]], sizes: 'apparel', isNew: 1, pop: 67, mat: 'fleece' },
-  { brand: 'champion', cat: 'sweaters', gender: 'men', type: 'longsleeve', en: 'Champion Reverse Weave Crewneck Sweatshirt', ru: 'Свитшот Champion Reverse Weave', ky: 'Champion Reverse Weave свитшоту', price: 5490, colors: [['white', PX(18819441, 'Youssef Samuil', 'similar')]], sizes: 'apparel', isNew: 0, pop: 70, mat: 'fleece' },
+  { brand: 'champion', cat: 'sweatshirts', gender: 'men', type: 'longsleeve', en: 'Champion Reverse Weave Crewneck Sweatshirt', ru: 'Свитшот Champion Reverse Weave', ky: 'Champion Reverse Weave свитшоту', price: 5490, colors: [['white', PX(18819441, 'Youssef Samuil', 'similar')]], sizes: 'apparel', isNew: 0, pop: 70, mat: 'fleece' },
   { brand: 'zara', cat: 'sweaters', gender: 'men', type: 'longsleeve', en: 'Zara Textured Knit Sweater', ru: 'Фактурный свитер Zara', ky: 'Zara фактуралуу свитери', price: 4490, colors: [['beige', PX(3754251, 'Ba Tik', 'similar')]], sizes: 'apparel', isNew: 0, pop: 78, mat: 'wool' },
   { brand: 'uniqlo', cat: 'sweaters', gender: 'men', type: 'longsleeve', en: 'UNIQLO Extra Fine Merino Crew Neck Sweater', ru: 'Свитер UNIQLO Extra Fine Merino', ky: 'UNIQLO Extra Fine Merino свитери', price: 3990, colors: [['orange', PX(10939141, 'Nishant Kumar', 'similar')]], sizes: 'apparel', isNew: 1, pop: 74, mat: 'wool' },
   { brand: 'levis', cat: 'sweaters', gender: 'men', type: 'longsleeve', en: "Levi's Battery Crewneck Sweater", ru: "Свитер Levi's Battery", ky: "Levi's Battery свитери", price: 4990, colors: [['white', PX(9689607, 'Santiago Sauceda González', 'similar')]], sizes: 'apparel', isNew: 0, pop: 69, mat: 'wool' },
   { brand: 'hm', cat: 'sweaters', gender: 'men', type: 'longsleeve', en: 'H&M Regular Fit Fine-knit Jumper', ru: 'Джемпер H&M тонкой вязки', ky: 'H&M ичке токулган джемпери', price: 1990, colors: [['pink', PX(3616389, 'Rodolfo Magalhães', 'similar')]], sizes: 'apparel', isNew: 0, pop: 62, mat: 'wool' },
+  // ===== Tommy Hilfiger: названия и цены — из магазина бренда (евро → сом, 1 € ≈ 100 сом); фото — Pexels, похожая вещь того же типа и цвета =====
+  { brand: 'tommy-hilfiger', cat: 'hoodies', gender: 'men', type: 'hoodie', en: 'Tommy Hilfiger Logo Fleece Drawstring Hoody', ru: 'Худи Tommy Hilfiger Logo Fleece с кулиской', ky: 'Tommy Hilfiger Logo Fleece кулискалуу худиси', price: 4900, old: 9990, colors: [['black', PX(6311506, 'Monstera Production', 'similar')]], sizes: 'apparel', isNew: 0, pop: 94, mat: 'fleece' },
+  { brand: 'tommy-hilfiger', cat: 'hoodies', gender: 'men', type: 'hoodie', en: 'Tommy Hilfiger Logo Embroidery Fleece Drawstring Hoody', ru: 'Худи Tommy Hilfiger с вышитым логотипом', ky: 'Tommy Hilfiger логотиби сайылган худиси', price: 8300, old: 11990, colors: [['blue', PX(7955073, 'cottonbro studio', 'similar')]], sizes: 'apparel', isNew: 0, pop: 88, mat: 'fleece' },
+  { brand: 'tommy-hilfiger', cat: 'sweatshirts', gender: 'men', type: 'longsleeve', en: 'Tommy Hilfiger Logo Embroidery Fleece Sweatshirt', ru: 'Свитшот Tommy Hilfiger с вышитым логотипом', ky: 'Tommy Hilfiger логотиби сайылган свитшоту', price: 5400, old: 10990, colors: [['brown', PX(5588220, 'Tony Schnagl', 'similar')]], sizes: 'apparel', isNew: 0, pop: 91, mat: 'fleece' },
+  { brand: 'tommy-hilfiger', cat: 'sweatshirts', gender: 'men', type: 'longsleeve', en: 'Tommy Hilfiger Logo Relaxed Crew Neck Sweatshirt', ru: 'Свитшот Tommy Hilfiger Logo свободного кроя', ky: 'Tommy Hilfiger Logo кенен бычымдагы свитшоту', price: 5400, old: 10990, colors: [['grey', PX(20359830, 'Beyza Koeken', 'similar')]], sizes: 'apparel', isNew: 0, pop: 83, mat: 'fleece' },
+  { brand: 'tommy-hilfiger', cat: 'sweatshirts', gender: 'men', type: 'longsleeve', en: 'Tommy Hilfiger Logo Fleece Quarter-Zip Sweatshirt', ru: 'Свитшот Tommy Hilfiger на молнии до груди', ky: 'Tommy Hilfiger көкүрөккө чейин сыдырмалуу свитшоту', price: 6400, old: 12990, colors: [['black', PX(8346035, 'Ron Lach', 'similar')]], sizes: 'apparel', isNew: 0, pop: 86, mat: 'fleece' },
+  { brand: 'tommy-hilfiger', cat: 'sweatshirts', gender: 'men', type: 'longsleeve', en: 'Tommy Hilfiger Logo Zip-Thru Terry Sweatshirt', ru: 'Свитшот Tommy Hilfiger на молнии', ky: 'Tommy Hilfiger сыдырмалуу свитшоту', price: 5900, old: 11990, colors: [['black', PX(4101200, 'cottonbro studio', 'similar')]], sizes: 'apparel', isNew: 0, pop: 84, mat: 'cotton' },
+  { brand: 'tommy-hilfiger', cat: 'sweaters', gender: 'men', type: 'longsleeve', en: 'Tommy Hilfiger Flag Embroidery Crew Neck Jumper', ru: 'Свитер Tommy Hilfiger с вышитым флагом', ky: 'Tommy Hilfiger желеги сайылган свитери', price: 9990, colors: [['blue', PX(28452450, 'Mâide Arslan', 'similar')]], sizes: 'apparel', isNew: 1, pop: 87, mat: 'cotton' },
+  { brand: 'tommy-hilfiger', cat: 'sweaters', gender: 'men', type: 'longsleeve', en: 'Tommy Hilfiger Crew Neck Jumper With Cashmere', ru: 'Свитер Tommy Hilfiger с кашемиром', ky: 'Tommy Hilfiger кашемирлүү свитери', price: 11990, colors: [['blue', PX(7764005, 'cottonbro studio', 'similar')]], sizes: 'apparel', isNew: 0, pop: 82, mat: 'cashmere' },
+  { brand: 'tommy-hilfiger', cat: 'sweaters', gender: 'men', type: 'longsleeve', en: 'Tommy Hilfiger Cable Knit Crew Neck Jumper', ru: 'Свитер Tommy Hilfiger косой вязки', ky: 'Tommy Hilfiger өрмө токулган свитери', price: 13990, colors: [['cream', PX(13917253, 'Amarande Ansias', 'similar')]], sizes: 'apparel', isNew: 1, pop: 85, mat: 'cotton' },
+  { brand: 'tommy-hilfiger', cat: 'tshirts', gender: 'men', type: 'tshirt', en: 'Tommy Hilfiger Logo Jersey Crew Neck T-Shirt', ru: 'Футболка Tommy Hilfiger Logo Jersey', ky: 'Tommy Hilfiger Logo Jersey футболкасы', price: 3990, colors: [['white', PX(24779116, 'TMA Management', 'similar')]], sizes: 'apparel', isNew: 1, pop: 89, mat: 'cotton' },
 ];
 
 const MATERIALS = {
@@ -123,6 +139,7 @@ const MATERIALS = {
   suede: ['замша', 'замша', 'suede'],
   linen: ['лён и хлопок', 'зыгыр жана пахта', 'linen-cotton blend'],
   wool: ['шерсть и полиэстер', 'жүн жана полиэстер', 'wool-polyester blend'],
+  cashmere: ['хлопок с кашемиром', 'кашемир кошулган пахта', 'cotton with cashmere'],
   satin: ['атлас', 'атлас', 'satin'],
   viscose: ['вискоза', 'вискоза', 'viscose'],
   denim: ['хлопковый деним', 'пахта деним', 'cotton denim'],
@@ -152,4 +169,4 @@ const PROMOS = [
 const pexelsImage = (id, fallback) => `https://images.pexels.com/photos/${id}/pexels-photo-${id}.jpeg?auto=compress&cs=tinysrgb&w=900${fallback ? '#fb=' + encodeURIComponent(fallback) : ''}`;
 const pexelsPage = (id) => `https://www.pexels.com/photo/${id}/`;
 
-module.exports = { COLORS, SIZES, CATEGORIES, BRANDS, PRODUCTS, describe, PROMOS, pexelsImage, pexelsPage, CATALOG_VERSION: 7 };
+module.exports = { COLORS, SIZES, CATEGORIES, BRANDS, PRODUCTS, describe, PROMOS, pexelsImage, pexelsPage, CATALOG_VERSION: 8 };

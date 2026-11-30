@@ -204,7 +204,7 @@ export default {
   'photo.match.exact': 'Photo of this model', 'photo.match.brand': 'Photo of this brand’s item (model may differ)', 'photo.match.similar': 'Illustrative photo: same item type and colour', 'photo.source': 'Source',
   'photo.official': 'Official photo of this model (photos folder)',
   'home.h1': "Try it on first. Then buy it.",
-  'home.lead': "Hoodies, sweatshirts and tees from {n} brands, from Nike to Carhartt WIP. Turn on your camera and the item fits your body right on screen.",
+  'home.lead': "Sweaters, sweatshirts, tees and hoodies from {n} brands, from Nike to Tommy Hilfiger. Turn on your camera and the item fits your body right on screen.",
   'home.tryCam': "Try on with camera",
   'home.openCatalog': "Browse the catalog",
   'home.heroNote': "No app needed: works in the browser on a laptop, and on a phone via QR code.",

@@ -126,7 +126,7 @@ export default function Home() {
     get('/api/products?sort=popular&limit=8').then((d) => setPopular(d.items)).catch(() => setPopular([]));
     get('/api/products?new=1&sort=new&limit=8').then((d) => setFresh(d.items)).catch(() => setFresh([]));
     // в кадре — худи и свитеры с фото людей: по очереди женское и мужское
-    Promise.all(['women', 'men'].map((g) => get(`/api/products?gender=${g}&category=hoodies,sweaters&sort=popular&limit=24`)))
+    Promise.all(['women', 'men'].map((g) => get(`/api/products?gender=${g}&category=hoodies,sweatshirts,sweaters&sort=popular&limit=24`)))
       .then(([w, m]) => {
         const pick = (r, g) => r.items.filter((p) => p.gender === g && isPhoto(p.image));
         const a = pick(w, 'women'), b = pick(m, 'men'), out = [];
