@@ -143,8 +143,16 @@ export default function Catalog() {
           {q && <button type="button" className="icon-btn sm" onClick={() => { setQ(''); setQuery({ q: undefined }); }} aria-label={t('common.clear')}><IconClose size={16} /></button>}
         </form>
       </div>
+      {meta && (
+        <nav className="cat-chips" aria-label={t('catalog.categories')}>
+          <button type="button" className={!query.category ? 'on' : ''} aria-pressed={!query.category} onClick={() => setQuery({ category: undefined })}>{t('catalog.allCats')}</button>
+          {meta.categories.map((c) => (
+            <button key={c.slug} type="button" className={query.category === c.slug ? 'on' : ''} aria-pressed={query.category === c.slug} onClick={() => setQuery({ category: query.category === c.slug ? undefined : c.slug })}>{tr(c.name)}</button>
+          ))}
+        </nav>
+      )}
       <div className="catalog-bar">
-        <button className="btn btn-outline btn-sm only-mobile" onClick={() => setMobileFilters(true)}><IconFilter size={16} /> {t('catalog.filters')}{activeCount > 0 && ` (${activeCount})`}</button>
+        <button className="btn btn-outline btn-sm only-mobile cat-filter-btn" onClick={() => setMobileFilters(true)}><IconFilter size={16} /> {t('catalog.filters')}{activeCount > 0 && ` (${activeCount})`}</button>
         <span className="muted">{data ? t('catalog.found', { n: data.total }) : ''}</span>
         <SortSelect value={query.sort} onChange={(v) => setQuery({ sort: v })} />
       </div>

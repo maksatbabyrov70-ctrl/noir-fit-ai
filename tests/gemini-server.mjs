@@ -51,7 +51,7 @@ try {
   const meta = await req('/api/meta');
   t(meta.body.features.ai === true && meta.body.features.aiProvider === 'Google Gemini', 'сервер сообщает: AI-генерация через Google Gemini');
   t(!meta.text.includes(KEY), 'ключ Gemini не попадает в ответы сервера');
-  const p = (await req('/api/products/nike-air-force-1-07')).body.product;
+  const p = (await req('/api/products/champion-reverse-weave-hoodie')).body.product;
   const s = (await req('/api/tryon/sessions', 'POST', { productId: p.id })).body;
   cookie = '';
   const info = await req('/api/m/' + s.token);
@@ -65,7 +65,7 @@ try {
   t(/gemini-2\.5-flash-image:generateContent$/.test(call.url || '') && call.key === KEY && !/key=/.test(call.url || ''), 'запрос в Google: модель из .env, ключ в заголовке');
   t(parts.filter((x) => x.inline_data).length === 2 && call.body.generationConfig.imageConfig.aspectRatio === '3:4', 'фото человека и вещь ушли в Google, пропорции результата 3:4 (по фото человека)');
   const prompt = parts.map((x) => x.text || '').join(' ');
-  t(/Nike Air Force 1 '07/.test(prompt) && /sneakers/.test(prompt) && /Replace only the footwear/.test(prompt), 'задание для обуви: заменить только обувь, название товара из каталога');
+  t(/Champion Reverse Weave Hoodie/.test(prompt) && /hoodie/.test(prompt) && /Replace only the upper-body garment/.test(prompt), 'задание: заменить только верх, название товара из каталога');
   const img = await fetch(B + r.body.image);
   t(img.ok && /image\/jpeg/.test(img.headers.get('content-type') || ''), 'результат сохранён на сервере и открывается');
   g.mode = 'billing';

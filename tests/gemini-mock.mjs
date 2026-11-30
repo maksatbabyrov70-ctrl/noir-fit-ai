@@ -238,35 +238,27 @@ await p.locator('.gemini-model').nth(0).click();
 await p.click(submit);
 await p.waitForSelector('.gemini-settings', { state: 'detached', timeout: 8000 });
 
-console.log('\n▸ Обувь: бесплатные модели не умеют, Gemini — да');
-await p.click('.toc-cats button:has-text("Кроссовки")');
-await p.waitForTimeout(600);
-await p.locator('.toc-card').first().click();
-await p.waitForTimeout(900);
-ok(/Кроссовки|Кеды/.test(await p.textContent('.top-title')) && !(await p.locator('.pp-step .btn-ai').isDisabled()) && /Gemini: ваш ключ/.test(await p.textContent('.ai-status')), 'кроссовки: кнопка генерации активна, работает только Gemini');
-setGem('ok'); setLite({});
+console.log('\n▸ Gemini не вернул картинку или ограничил частоту → бесплатные нейросети');
+setGem('noimage'); setLite({});
 await p.click('.pp-step .btn-ai');
 await p.waitForSelector('.cam-result .compare', { timeout: 15000 });
-g = gens()[0];
-const sp = g.body.contents[0].parts.map((x) => x.text || '').join(' ');
-ok(/sneakers/.test(sp) && /Replace only the footwear/.test(sp) && !joins().length && /Gemini/.test(await p.textContent('.cam-result .tag')), 'кроссовки примерены через Gemini (задание: заменить только обувь)');
+ok(/IDM-VTON/.test(await p.textContent('.cam-result .tag')) && /Gemini не сработал \(Google не вернул изображение\)/.test(await p.textContent('.cam-result .res-notice')), 'Google не вернул картинку (фильтр) → результат от бесплатной IDM-VTON, причина видна');
 await closeResult();
 
-setGem('noimage');
+setGem('noimage'); setLite({ 'yisol-idm-vton': 'quota' });
 await p.click('.pp-step .btn-ai');
 await p.waitForSelector('.ai-error', { timeout: 15000 });
 et = await p.textContent('.ai-error');
-ok(/Gemini не вернул изображение/.test(et) && /Gemini — Google не вернул изображение/.test(et) && /другое фото/.test(et) && !(await p.locator('.ai-error button:has-text("Больше бесплатных генераций")').count()),
-  'Google не вернул картинку (фильтр) — понятная причина и совет; лишних кнопок про Hugging Face нет');
+ok(/Gemini — Google не вернул изображение/.test(et) && /другое фото/.test(et), 'всё отказало: у Gemini причина «не вернул изображение» и совет взять другое фото');
 await p.click('.ai-error .ai-recheck');
 ok(/IMAGE_SAFETY/.test(await p.textContent('.ai-error')), 'в подробностях — причина от Google (IMAGE_SAFETY)');
 await p.click('.ai-error .ai-cancel');
 
-setGem('rate');
+setGem('rate'); setLite({});
 await p.click('.pp-step .btn-ai');
-await p.waitForSelector('.ai-error', { timeout: 15000 });
-ok(/ограничил частоту запросов/.test(await p.textContent('.ai-error')) && /Повторите через 7 с/.test(await p.textContent('.ai-error')), 'частота запросов: «Повторите через 7 с»');
-await p.click('.ai-error .ai-cancel');
+await p.waitForSelector('.cam-result .compare', { timeout: 15000 });
+ok(/Gemini не сработал \(слишком много запросов — нужна пауза\)/.test(await p.textContent('.cam-result .res-notice')), 'Gemini ограничил частоту → бесплатная модель, причина видна');
+await closeResult();
 
 setGem('slow');
 await p.click('.pp-step .btn-ai');
@@ -282,7 +274,7 @@ await p.waitForSelector('.gemini-settings');
 await p.click('.gemini-settings button:has-text("Удалить ключ")');
 await p.waitForSelector('.gemini-settings', { state: 'detached', timeout: 8000 });
 await p.waitForTimeout(300);
-ok(!(await stored()) && (await p.locator('.pp-step .btn-ai').isDisabled()) && /С Gemini можно примерить и это/.test(await step3()), 'ключ удалён: обувь снова недоступна для генерации, предложено подключить Gemini');
+ok(!(await stored()) && /Подключить Gemini/.test(await p.textContent('.pp-gemini')) && /Hugging Face/.test(await step3()) && !(await p.locator('.ai-chip.gem').count()), 'ключ удалён: снова бесплатные нейросети Hugging Face, предложено подключить Gemini');
 await p.screenshot({ path: `${OUT}/06-no-key.png`, fullPage: true });
 
 console.log('\n▸ AI-фото из камеры через Gemini');

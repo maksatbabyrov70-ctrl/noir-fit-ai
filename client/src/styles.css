@@ -1513,3 +1513,46 @@ h1 { font-size: clamp(36px, 4.6vw, 64px); }
   .stage-live i { animation: none; }
   .stage-frame > img { transition: none; }
 }
+
+/* ---------- Каталог и карточка товара: большие фото, цена со скидкой, как в магазинах одежды ---------- */
+.cat-chips { display: flex; gap: 8px; overflow-x: auto; margin: 22px 0 0; padding-bottom: 2px; scrollbar-width: none; }
+.cat-chips::-webkit-scrollbar { display: none; }
+.cat-chips button { flex: 0 0 auto; height: 46px; padding: 0 20px; border: 1px solid #c9ccd1; background: #fff; color: var(--ink); font-size: 15px; font-weight: 500; white-space: nowrap; cursor: pointer; transition: border-color .2s, background .2s, color .2s; }
+.cat-chips button:hover { border-color: var(--ink); }
+.cat-chips button.on { background: var(--ink); border-color: var(--ink); color: #fff; }
+.pgrid .pcard-img { aspect-ratio: 3 / 4; }
+.pgrid .pcard-media { background: #f2f2f2; }
+.pgrid .pcard-fav { top: 6px; right: 6px; width: 40px; height: 40px; border-radius: 0; background: transparent; color: var(--ink); }
+.pgrid .pcard-fav.on { color: var(--danger); }
+.pcard-sale { position: absolute; z-index: 2; left: 10px; bottom: 10px; padding: 5px 10px; background: #c8102e; color: #fff; font-size: 15px; font-weight: 600; line-height: 1.3; font-variant-numeric: tabular-nums; }
+.pcard-ai { position: absolute; z-index: 2; right: 10px; bottom: 10px; display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 10px; background: var(--cobalt); color: #fff; font-size: 12.5px; font-weight: 700; }
+.pcard-ai:hover { background: #3550ff; }
+.pgrid .pcard-body { padding: 12px 2px 0; gap: 4px; }
+.pgrid .pcard-brand { font-size: 13px; font-weight: 700; color: var(--ink); }
+.pgrid .pcard-title { font-size: 15px; line-height: 1.38; color: var(--ink); min-height: 2.76em; }
+.pcard-price-row { align-items: center; }
+.pgrid .pcard .price { display: inline-flex; flex-direction: row-reverse; align-items: baseline; gap: 8px; font-size: 16px; }
+.pgrid .pcard .price .price-sale { color: #c8102e; font-weight: 600; }
+.pgrid .pcard .price .price-old { color: var(--muted); font-size: 15px; }
+.pcard-more { font-size: 13.5px; color: var(--muted); }
+.pcard-more:hover { color: var(--ink); }
+/* на компьютере кнопки «в корзину / примерить» появляются поверх фото — уводим их выше бейджей */
+.pgrid .pcard:hover .pcard-ai, .pgrid .pcard:focus-within .pcard-ai, .pgrid .pcard:hover .pcard-sale, .pgrid .pcard:focus-within .pcard-sale { opacity: 0; }
+.pgrid .pcard-ai, .pgrid .pcard-sale { transition: opacity .2s; }
+@media (min-width: 761px) { .pcard-more { display: none; } }
+@media (max-width: 760px) {
+  .catalog-head h1 { font-size: clamp(38px, 11vw, 56px); }
+  .catalog .crumbs, .catalog .catalog-search { display: none; } /* поиск — в шапке, на телефоне сразу категории и товары */
+  .cat-chips { margin-top: 14px; }
+  .catalog-bar { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; border-bottom: 0; margin: 14px 0 18px; padding: 0; }
+  .catalog-bar .cat-filter-btn, .catalog-bar .select { width: 100%; height: 50px; min-height: 50px; justify-content: center; font-size: 15px; font-weight: 500; border: 1px solid #c9ccd1; text-align: center; text-align-last: center; }
+  .catalog-bar .select { padding-left: 14px; padding-right: 30px; background-position: right 12px center; }
+  /* сетка в два столбца от края до края, как на сайтах брендов */
+  .catalog .pgrid, .home .pgrid { margin: 0 calc(-1 * clamp(16px, 4vw, 40px)); gap: 30px 6px; }
+  .pgrid .pcard-body { padding: 12px 12px 0; }
+  .pgrid .pcard-actions, .pgrid .pcard-quick, .pgrid .pcard .dots { display: none; }
+  .pgrid .pcard-title { font-size: 14.5px; }
+  .pgrid .pcard .price { flex-wrap: wrap; row-gap: 0; }
+  .pcard-sale { font-size: 14px; padding: 4px 8px; }
+  .pgrid .pcard:hover .pcard-ai, .pgrid .pcard:hover .pcard-sale { opacity: 1; }
+}

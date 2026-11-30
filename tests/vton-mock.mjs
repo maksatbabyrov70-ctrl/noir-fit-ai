@@ -282,21 +282,21 @@ const ct = await toastText();
 await p.waitForTimeout(300);
 ok(/отменена/i.test(ct) && !(await p.locator('.cam-result').count()) && lite.log.some((x) => x.cancel), 'генерацию можно отменить — запрос отмены уходит в Space, страница не зависает');
 
-// каталог без перезагрузки: джинсы → Leffa (низ) → CatVTON (рабочее зеркало)
+// каталог без перезагрузки: футболка; IDM-VTON и Leffa ошиблись → CatVTON (рабочее зеркало)
 const id0 = await p.evaluate(() => window.__pageId);
-await p.click('.toc-cats button:has-text("Джинсы")');
+await p.click('.toc-cats button:has-text("Футболки")');
 await p.waitForTimeout(600);
 await p.locator('.toc-card').first().click();
 await p.waitForTimeout(800);
 const name = await p.textContent('.top-title');
-ok(/джинс/i.test(name) && (await p.evaluate(() => window.__pageId)) === id0, `вещь сменилась из каталога без перезагрузки: ${name}`);
+ok(/футболк/i.test(name) && (await p.evaluate(() => window.__pageId)) === id0, `вещь сменилась из каталога без перезагрузки: ${name}`);
 ok(/(сом|KGS)/.test(await p.textContent('.top-info')) && (await p.locator('.top-info .size-btn').count()) > 2 && (await p.locator('.top-info .top-link').count()) === 1, 'у вещи видны цена, размеры, цвета и ссылка «Открыть страницу товара»');
-setLite({ 'franciszzj-leffa': 'fail' });
+setLite({ 'yisol-idm-vton': 'fail', 'franciszzj-leffa': 'fail' });
 await p.click('.pp-step .btn-ai');
 await p.waitForSelector('.cam-result .compare', { timeout: 15000 });
 const seq = joins().map((x) => x.sub).join(' → ');
 j = joins('multimodalart-catvton-zerogpu')[0];
-ok(seq === 'franciszzj-leffa → multimodalart-catvton-zerogpu' && j.join.data[2] === 'lower' && !lite.log.some((x) => x.sub === 'zhengchong-catvton'), `джинсы: Leffa ошибся → CatVTON на рабочем зеркале, сломанный официальный пропущен (${seq})`);
+ok(seq === 'yisol-idm-vton → franciszzj-leffa → multimodalart-catvton-zerogpu' && j.join.data[2] === 'upper' && !lite.log.some((x) => x.sub === 'zhengchong-catvton'), `футболка: IDM-VTON и Leffa ошиблись → CatVTON на рабочем зеркале, сломанный официальный пропущен (${seq})`);
 ok(/(CatVTON)/.test(await p.textContent('.cam-result .tag')) && (await p.evaluate(() => document.querySelector('.cam-result .compare > img').naturalWidth)) === 768, 'результат по пути файла (без url) собран правильно: /gradio_api/file=…');
 await p.click('.cam-result .cam-btn');
 await p.screenshot({ path: `${OUT}/05-catalog.png`, fullPage: true });

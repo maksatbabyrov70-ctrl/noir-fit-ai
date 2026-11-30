@@ -20,14 +20,14 @@ const t = (c, m) => { console.log(c ? '  ✓' : '  ✗', m); if (!c) fails++; };
 for (let i = 0; i < 50; i++) { try { await fetch(B + '/api/health'); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
 try {
   const meta = (await req('/api/meta')).body;
-  t(meta.brands.length >= 10 && meta.categories.length >= 5, 'бренды и категории');
+  t(meta.brands.length >= 8 && meta.categories.map((c) => c.slug).join() === 'hoodies,sweaters,tshirts', 'бренды и категории: только верх — худи, свитшоты и свитеры, футболки');
   const nike = (await req('/api/brands/nike')).body;
   t(nike.items.every((p) => p.brand.slug === 'nike'), 'бренд содержит только свои товары');
   const all = (await req('/api/products?limit=60')).body.items;
   t(all.every((p) => p.colors.every((c) => c.image && (c.image.includes(c.hex.slice(1)) || c.image.includes('images.pexels.com') || c.image.includes('/uploads/products/')))), 'у каждого цвета есть своё изображение');
   t(all.length >= 20 && all.filter((p) => p.colors.some((c) => /pexels|\/uploads\/products\//.test(c.image || ''))).length === all.length, `${all.length} товаров, у всех настоящие фото (Pexels или официальные)`);
   t(all.every((p) => p.name.en.toLowerCase().includes(p.brand.name.toLowerCase())), 'название каждого товара содержит его бренд');
-  const p = (await req('/api/products/new-balance-574')).body.product;
+  const p = (await req('/api/products/nike-sportswear-club-fleece-pullover-hoodie')).body.product;
   const v = p.colors[0].variants.find((x) => x.stock > 1);
   let c = (await req('/api/cart/items', 'POST', { variantId: v.id, qty: 2 })).body;
   t(c.count === 2 && c.subtotal === p.price * 2, 'корзина: добавление и сумма');
@@ -39,7 +39,7 @@ try {
   t((await req('/api/orders', 'POST', { name: 'Тест', phone: '+996 700 000 000', city: 'Бишкек', address: 'Чуй 1', paymentMethod: 'online' })).status === 422, 'онлайн-оплата не имитируется без провайдера');
   const o = (await req('/api/orders', 'POST', { name: 'Тест', phone: '+996 700 000 000', city: 'Бишкек', address: 'Чуй 1', paymentMethod: 'cash' })).body;
   t(/^NF-\d{6}-\w{5}$/.test(o.number), 'номер заказа ' + o.number);
-  const after = (await req('/api/products/new-balance-574')).body.product.colors[0].variants.find((x) => x.id === v.id);
+  const after = (await req('/api/products/nike-sportswear-club-fleece-pullover-hoodie')).body.product.colors[0].variants.find((x) => x.id === v.id);
   t(after.stock === v.stock - 2, 'остаток списан');
   const s = (await req('/api/tryon/sessions', 'POST', { productId: p.id })).body;
   t(s.url.startsWith('https://shop.test/m/') && s.qrSvg.startsWith('<svg'), 'QR-сессия с публичным URL');

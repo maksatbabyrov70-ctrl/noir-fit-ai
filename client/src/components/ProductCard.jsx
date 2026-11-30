@@ -23,13 +23,12 @@ export function ProductCard({ p }) {
           <img src={img} alt={`${tr(p.name)} — ${tr(color?.name)}`} loading="lazy" draggable onDragStart={dragProduct(p, color?.id)} />
           {img2 && <img src={img2} alt="" className="alt" loading="lazy" draggable onDragStart={dragProduct(p, color?.id)} />}
         </Link>
-        <div className="pcard-tags">
-          {p.isNew && <span className="tag">{t('product.new')}</span>}
-          {discount > 0 && <span className="tag tag-light">−{discount}%</span>}
-        </div>
+        {p.isNew && <div className="pcard-tags"><span className="tag">{t('product.new')}</span></div>}
+        {discount > 0 && <span className="pcard-sale">−{discount}%</span>}
         <button className={`pcard-fav ${fav ? 'on' : ''}`} onClick={() => toggleFav(p.id)} aria-label={t('nav.favorites')} aria-pressed={fav}>
-          {fav ? <IconHeartFill size={18} /> : <IconHeart size={18} />}
+          {fav ? <IconHeartFill size={20} /> : <IconHeart size={20} />}
         </button>
+        <Link to={`/product/${p.slug}?color=${color?.code || ''}&tryon=1`} className="pcard-ai" aria-label={t('product.tryAi')} title={t('product.tryAi')}><IconSpark size={15} /><span>AI</span></Link>
         {quick ? (
           <div className="pcard-quick">
             <div className="row-between"><span className="eyebrow">{t('product.chooseSize')}</span><button className="icon-btn sm" onClick={() => setQuick(false)} aria-label={t('common.close')}><IconClose size={16} /></button></div>
@@ -49,12 +48,15 @@ export function ProductCard({ p }) {
       <div className="pcard-body">
         <Link to={`/brands/${p.brand.slug}`} className="pcard-brand">{p.brand.name}</Link>
         <Link to={`/product/${p.slug}?color=${color?.code || ''}`} className="pcard-title">{tr(p.name)}</Link>
-        <div className="row-between">
+        <div className="row-between pcard-price-row">
           <Price price={p.price} oldPrice={p.oldPrice} />
-          <div className="dots">
-            {p.colors.slice(0, 5).map((c, i) => <ColorDot key={c.id} hex={c.hex} size="sm" active={i === ci} title={tr(c.name)} onClick={() => setCi(i)} />)}
-          </div>
+          {p.colors.length > 1 && (
+            <div className="dots">
+              {p.colors.slice(0, 5).map((c, i) => <ColorDot key={c.id} hex={c.hex} size="sm" active={i === ci} title={tr(c.name)} onClick={() => setCi(i)} />)}
+            </div>
+          )}
         </div>
+        {p.colors.length > 1 && <Link to={`/product/${p.slug}`} className="pcard-more">{t('catalog.moreColors')}</Link>}
       </div>
       {qr && <QrModal product={p} colorId={color?.id} onClose={() => setQr(false)} />}
     </article>

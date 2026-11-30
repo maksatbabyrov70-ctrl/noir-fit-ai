@@ -5,12 +5,6 @@ NOIR FIT AI — официальные фото товаров
 Дополнительные фото: <имя>-2.jpg, <имя>-3.jpg. PNG без фона только для AR: <имя>-ar.png
 Для демо-файла (dist-demo/index.html) после добавления фото выполните: npm run build-demo
 
-[нет]   nike-air-force-1-07.jpg   — Кроссовки Nike Air Force 1 '07
-[нет]   nike-air-max-1-97-sean-wotherspoon.jpg   — Кроссовки Nike Air Max 1/97 Sean Wotherspoon
-[нет]   adidas-superstar.jpg   — Кеды adidas Superstar
-[нет]   converse-chuck-taylor-all-star-hi.jpg   — Кеды Converse Chuck Taylor All Star Hi
-[нет]   vans-old-skool.jpg   — Кеды Vans Old Skool
-[нет]   new-balance-574.jpg   — Кроссовки New Balance 574
 [нет]   nike-sportswear-club-t-shirt.jpg   — Футболка Nike Sportswear Club
 [нет]   uniqlo-u-crew-neck-t-shirt.jpg   — Футболка UNIQLO U Crew Neck
 [нет]   carhartt-wip-pocket-t-shirt.jpg   — Футболка Carhartt WIP Pocket
@@ -21,16 +15,6 @@ NOIR FIT AI — официальные фото товаров
 [нет]   champion-reverse-weave-hoodie.jpg   — Худи Champion Reverse Weave
 [нет]   adidas-adicolor-essentials-trefoil-hoodie.jpg   — Худи adidas Adicolor Essentials Trefoil
 [нет]   uniqlo-sweat-pullover-hoodie.jpg   — Худи UNIQLO Sweat Pullover
-[нет]   levis-501-original-fit-jeans.jpg   — Джинсы Levi's 501 Original Fit
-[нет]   levis-511-slim-jeans.jpg   — Джинсы Levi's 511 Slim
-[нет]   levis-510-skinny-jeans.jpg   — Джинсы Levi's 510 Skinny
-[нет]   wrangler-texas-regular-jeans.jpg   — Джинсы Wrangler Texas Regular
-[нет]   the-north-face-1996-retro-nuptse-jacket.jpg   — Пуховик The North Face 1996 Retro Nuptse
-[нет]   columbia-puffect-jacket.jpg   — Куртка Columbia Puffect
-[нет]   levis-trucker-jacket.jpg   — Джинсовая куртка Levi's Trucker
-[нет]   wrangler-icons-denim-jacket.jpg   — Джинсовая куртка Wrangler Icons
-[есть]  prada-re-nylon-belted-jacket.jpg   — Куртка Prada Re-Nylon с ремнём
-[нет]   zara-faux-leather-biker-jacket.jpg   — Куртка-косуха Zara из эко-кожи
 [нет]   nike-sportswear-phoenix-fleece-oversized-hoodie.jpg   — Женское худи Nike Sportswear Phoenix Fleece оверсайз
 [нет]   nike-sportswear-club-fleece-hoodie-women.jpg   — Женское худи Nike Sportswear Club Fleece
 [нет]   adidas-adicolor-essentials-fleece-hoodie-women.jpg   — Женское худи adidas Adicolor Essentials Fleece
@@ -43,10 +27,6 @@ NOIR FIT AI — официальные фото товаров
 [нет]   h-and-m-rib-knit-turtleneck-sweater.jpg   — Водолазка H&M в рубчик
 [нет]   levis-the-perfect-tee.jpg   — Женская футболка Levi's The Perfect Tee
 [нет]   h-and-m-fitted-cotton-t-shirt.jpg   — Женская приталенная футболка H&M
-[нет]   levis-501-original-jeans-women.jpg   — Женские джинсы Levi's 501 Original
-[нет]   zara-wide-leg-high-waist-jeans.jpg   — Широкие джинсы Zara с высокой посадкой
-[нет]   levis-original-trucker-jacket-women.jpg   — Женская джинсовая куртка Levi's Original Trucker
-[нет]   the-north-face-1996-retro-nuptse-jacket-women.jpg   — Женский пуховик The North Face 1996 Retro Nuptse
 [нет]   carhartt-wip-hooded-chase-sweat.jpg   — Худи Carhartt WIP Hooded Chase
 [нет]   the-north-face-drew-peak-hoodie.jpg   — Худи The North Face Drew Peak
 [нет]   nike-sportswear-club-fleece-pullover-hoodie.jpg   — Худи Nike Sportswear Club Fleece

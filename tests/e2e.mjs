@@ -44,7 +44,7 @@ await d.screenshot({ path: `${OUT}/01-home.png` });
 step('Бренды');
 await d.click('.main-nav a[href="/brands"]');
 await d.waitForSelector('.brand-card');
-ok((await d.locator('.brand-card').count()) >= 14, `раздел брендов: ${await d.locator('.brand-card').count()} карточек`);
+ok((await d.locator('.brand-card').count()) >= 8, `раздел брендов: ${await d.locator('.brand-card').count()} карточек`);
 await d.click('.brand-card[href="/brands/nike"]');
 await d.waitForSelector('.brand-hero h1');
 const brandNames = await d.locator('.pcard-brand').allTextContents();
@@ -53,10 +53,10 @@ await d.screenshot({ path: `${OUT}/02-brand.png` });
 
 step('Поиск и фильтры');
 await d.goto(BASE + '/catalog');
-await d.fill('.catalog-search input', 'кроссовки');
+await d.fill('.catalog-search input', 'худи');
 await d.press('.catalog-search input', 'Enter');
 await d.waitForFunction(() => document.querySelectorAll('.pcard').length > 0);
-ok(true, `поиск «кроссовки» → ${await d.locator('.pcard').count()} товаров`);
+ok(true, `поиск «худи» → ${await d.locator('.pcard').count()} товаров`);
 await d.goto(BASE + '/catalog?brand=adidas,nike&size=M&min=2000&max=8000&sort=price_asc');
 await d.waitForSelector('.pcard');
 const prices = (await d.locator('.pcard .price > span:first-child').allTextContents()).map((s) => Number(s.replace(/\D/g, '')));
@@ -68,13 +68,10 @@ await d.waitForSelector('.pcard');
 ok((await d.locator('.pcard').count()) > 0, 'фильтр по цвету');
 
 step('Товар: фото привязаны к цвету');
-await d.goto(BASE + '/product/adidas-superstar');
+await d.goto(BASE + '/product/nike-sportswear-club-t-shirt');
 await d.waitForSelector('.gallery-main img');
 const src1 = await d.getAttribute('.gallery-main img', 'src');
-ok((src1.includes('pexels-photo-1099231') || src1.includes('/media/garment/')) /* без интернета Pexels заменяется запасным рисунком */ && (await d.locator('.pinfo .color-thumbs button').count()) === 1, 'у товара только цвет с настоящим фото (без нарисованных вариантов)');
-await d.goto(BASE + '/product/prada-re-nylon-belted-jacket');
-await d.waitForSelector('.gallery-main img');
-ok((await d.getAttribute('.gallery-main img', 'src')).includes('/uploads/products/') && (await d.textContent('.photo-note')).includes('Официальное фото'), 'официальное фото из папки photos/ подставилось к товару Prada');
+ok((src1.includes('pexels-photo-18843499') || src1.includes('/media/garment/')) /* без интернета Pexels заменяется запасным рисунком */ && (await d.locator('.pinfo .color-thumbs button').count()) === 1, 'у товара только цвет с настоящим фото (без нарисованных вариантов)');
 
 
 step('Корзина: добавление, размер, количество, промокод');
@@ -82,7 +79,7 @@ await d.click('.pinfo .size-btn:not([disabled]) >> nth=0');
 await d.click('.buy-row .btn-grow');
 await d.waitForSelector('.drawer-right .mini-item');
 ok(true, 'товар добавлен, открылась мини-корзина');
-await d.goto(BASE + '/product/levis-501-original-fit-jeans');
+await d.goto(BASE + '/product/uniqlo-u-crew-neck-t-shirt');
 await d.click('.pinfo .size-btn:not([disabled]) >> nth=0');
 await d.click('.buy-row .btn-grow');
 await d.waitForSelector('.drawer-right .mini-item >> nth=1');
@@ -272,7 +269,7 @@ ok(true, 'аудит фото');
 
 step('Все внутренние ссылки');
 const links = new Set();
-for (const p of ['/', '/catalog', '/brands', '/tryon', '/brands/zara', '/product/new-balance-574']) {
+for (const p of ['/', '/catalog', '/brands', '/tryon', '/brands/zara', '/product/nike-sportswear-club-fleece-pullover-hoodie']) {
   await d.goto(BASE + p); await d.waitForTimeout(400);
   (await d.$$eval('a[href^="/"]', (as) => as.map((x) => x.getAttribute('href')))).forEach((h) => links.add(h.split('#')[0]));
 }
