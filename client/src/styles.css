@@ -1450,3 +1450,20 @@ h1 { font-size: clamp(36px, 4.6vw, 64px); }
 .ai-error .ai-cancel { margin: 0 0 0 auto; }
 .ai-error .ai-progress-card > * { flex-shrink: 0; }
 .ai-error .ai-progress-card { padding: 20px; }
+
+/* ---------- Google Gemini: свой ключ, выбор модели, подписи ---------- */
+.gemini-models { border: 0; margin: 2px 0 0; padding: 0; display: grid; gap: 8px; min-width: 0; }
+.gemini-models legend { padding: 0; margin-bottom: 6px; }
+.gemini-model { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; cursor: pointer; transition: border-color .2s, background .2s; }
+.gemini-model input { accent-color: var(--cobalt); margin: 0; }
+.gemini-model span { display: grid; gap: 2px; min-width: 0; }
+.gemini-model b { font-size: 14px; }
+.gemini-model small { color: var(--muted, #6b6b6b); font-size: 12px; line-height: 1.35; }
+.gemini-model em { font-style: normal; font-weight: 700; font-size: 13px; white-space: nowrap; }
+.gemini-model.on { border-color: var(--cobalt); background: rgba(31, 59, 255, .06); }
+.gemini-detail { display: block; margin-top: 4px; font-size: 11px; opacity: .75; word-break: break-word; }
+.gemini-settings .input[type="password"] { letter-spacing: .08em; }
+.ai-chip.gem i { background: var(--cobalt); box-shadow: 0 0 0 3px rgba(31, 59, 255, .3); }
+.pp-links { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; }
+.pp-links .pp-gemini { color: #fff; text-decoration: underline; text-decoration-color: var(--cobalt); text-underline-offset: 3px; }
+.res-notice { margin: 0; padding-left: 10px; border-left: 2px solid #ffcc00; color: rgba(255, 255, 255, .78); line-height: 1.45; }

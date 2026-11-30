@@ -2,6 +2,19 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useApp } from '../lib/store.jsx';
 import { Modal } from './Ui.jsx';
 import { freeTryOn, checkModels, hfToken, vtonModelsFor } from '../lib/vton.js';
+import { geminiKey, geminiModel, GEMINI_MODELS, checkGeminiKey } from '../lib/gemini.js';
+
+/** Подключён ли свой ключ Gemini (обновляется сразу после сохранения или удаления ключа) */
+export function useGeminiOn() {
+  const [on, setOn] = useState(() => !!geminiKey.get());
+  useEffect(() => {
+    const f = () => setOn(!!geminiKey.get());
+    window.addEventListener('noir:gemini', f);
+    window.addEventListener('storage', f);
+    return () => { window.removeEventListener('noir:gemini', f); window.removeEventListener('storage', f); };
+  }, []);
+  return on;
+}
 
 /** Сравнение «до / после» для AI-примерки */
 export function Compare({ before, after }) {
@@ -66,7 +79,7 @@ export default function AiProgress({ image, stage, note = null, onCancel = null 
             <small>{exact ? `${pct}%` : `≈ ${pct}%`} · {fmtSec(elapsed)}{st.eta && st.stage === 'queue' ? ` · ${t('vton.eta', { s: Math.round(st.eta) })}` : ''}</small>
           </div>
         )}
-        {st.model && st.stage !== 'fit' && <small className="ai-progress-note">{t('vton.sentTo', { m: st.model })}</small>}
+        {st.model && st.stage !== 'fit' && st.stage !== 'next' && <small className="ai-progress-note">{st.provider === 'gemini' ? t('gemini.sentTo') : t('vton.sentTo', { m: st.model })}</small>}
         {note && <small className="ai-progress-note">{note}</small>}
         {onCancel && <button type="button" className="ai-cancel" onClick={onCancel}>{t('vton.cancel')}</button>}
       </div>
@@ -124,10 +137,16 @@ export function useAiGenerate() {
 }
 
 /** Короткая причина по одной модели */
-const reasonKey = (code) => ({
+export const reasonKey = (code) => ({
   VTON_QUOTA: 'vton.why.quota', VTON_RATE: 'vton.why.rate', VTON_DOWN: 'vton.why.down', VTON_NETWORK_FAIL: 'vton.why.net',
   VTON_TIMEOUT: 'vton.why.timeout', VTON_TOKEN: 'vton.why.token', VTON_PROTOCOL: 'vton.why.down',
+  GEMINI_KEY: 'vton.why.gKey', GEMINI_BILLING: 'vton.why.gBilling', GEMINI_REGION: 'vton.why.gRegion', GEMINI_REFERRER: 'vton.why.gReferrer',
+  GEMINI_RATE: 'vton.why.gRate', GEMINI_MODEL: 'vton.why.gModel', GEMINI_NOIMAGE: 'vton.why.gNoImage',
 }[code] || 'vton.why.failed');
+
+// ошибки Gemini, которые исправляются в настройках ключа (а не повтором)
+const G_SETUP = ['GEMINI_KEY', 'GEMINI_BILLING', 'GEMINI_REFERRER', 'GEMINI_REGION', 'GEMINI_MODEL'];
+const G_TIP = { GEMINI_BILLING: 'vton.tip.gBilling', GEMINI_KEY: 'vton.tip.gKey', GEMINI_REFERRER: 'vton.tip.gReferrer', GEMINI_REGION: 'vton.tip.gRegion', GEMINI_NOIMAGE: 'vton.tip.gPhoto', GEMINI_MODEL: 'vton.tip.gModel' };
 
 /**
  * Панель ошибки AI-генерации: что случилось, причина по каждой модели (с техническими деталями),
@@ -136,9 +155,12 @@ const reasonKey = (code) => ({
 export function AiError({ gen, onRetry }) {
   const { t, errText } = useApp();
   const [tokenOpen, setTokenOpen] = useState(false);
+  const [gemOpen, setGemOpen] = useState(false);
   const [more, setMore] = useState(false);
+  const gOn = useGeminiOn();
   const e = gen.error;
-  if (!e && !tokenOpen) return null;
+  useEffect(() => { setMore(false); }, [e]); // у новой ошибки подробности снова свёрнуты
+  if (!e && !tokenOpen && !gemOpen) return null;
   const retry = async () => {
     const p = gen.lastParams();
     gen.clearError();
@@ -146,31 +168,41 @@ export function AiError({ gen, onRetry }) {
     const r = await gen.run(p);
     if (r && onRetry) onRetry(r);
   };
-  const tips = !e ? [] : e.code === 'VTON_RATE' || e.code === 'VTON_QUOTA' ? ['vton.tip.token', 'vton.tip.wifi', 'vton.tip.live']
-    : e.code === 'VTON_NETWORK_FAIL' ? ['vton.tip.net', 'vton.tip.live'] : e.code === 'VTON_TOKEN' ? ['vton.tip.tokenFix'] : ['vton.tip.later', 'vton.tip.live'];
+  const onlyGemini = !!e && /^GEMINI_/.test(e.code || '');
+  const g = e && Array.isArray(e.tried) ? e.tried.find((x) => x.model === 'Gemini') : null;
+  const gCode = onlyGemini ? e.code : g ? g.code : null;
+  let tips = !e ? [] : onlyGemini ? ['vton.tip.later', 'vton.tip.live']
+    : e.code === 'VTON_RATE' || e.code === 'VTON_QUOTA' ? ['vton.tip.token', 'vton.tip.wifi', 'vton.tip.live']
+      : e.code === 'VTON_NETWORK_FAIL' ? ['vton.tip.net', 'vton.tip.live'] : e.code === 'VTON_TOKEN' ? ['vton.tip.tokenFix'] : ['vton.tip.later', 'vton.tip.live'];
+  if (gCode && G_TIP[gCode]) tips = [G_TIP[gCode], ...tips.filter((k) => k !== 'vton.tip.later')].slice(0, 3);
+  else if (!gOn && e && (e.code === 'VTON_RATE' || e.code === 'VTON_QUOTA')) tips = [...tips.slice(0, 2), 'vton.tip.gemini', ...tips.slice(2)];
+  const tipText = (k) => (k === 'vton.tip.gReferrer' ? t(k, { site: `${window.location.origin}/*` }) : t(k));
+  const showGemini = !gOn || G_SETUP.includes(gCode);
   return (
     <>
       {e && (
         <div className="ai-progress ai-error" role="alertdialog" aria-label={t('vton.errTitle')}>
           <div className="ai-progress-card">
             <strong>{t('vton.errTitle')}</strong>
-            <p className="ai-error-main">{errText(e)}{e.quota && e.quota.retryIn ? ` ${t('vton.retryIn', { time: e.quota.retryIn })}` : ''}</p>
+            <p className="ai-error-main">{errText(e)}{e.quota && e.quota.retryIn ? ` ${e.code === 'GEMINI_RATE' ? t('gemini.retryIn', { time: e.quota.retryIn }) : t('vton.retryIn', { time: e.quota.retryIn })}` : ''}</p>
             {Array.isArray(e.tried) && e.tried.length > 0 && (
               <ul className="ai-error-list">
                 {e.tried.map((x, i) => <li key={i}><b>{x.model}</b> — {t(reasonKey(x.code))}{more && x.detail ? <small>{x.detail}</small> : null}</li>)}
               </ul>
             )}
             {Array.isArray(e.tried) && e.tried.some((x) => x.detail) && <button type="button" className="ai-recheck" onClick={() => setMore(!more)}>{more ? t('vton.lessInfo') : t('vton.moreInfo')}</button>}
-            <ul className="ai-error-tips">{tips.map((k) => <li key={k}>{t(k)}</li>)}</ul>
+            <ul className="ai-error-tips">{tips.map((k) => <li key={k}>{tipText(k)}</li>)}</ul>
             <div className="ai-error-actions">
               <button type="button" className="btn btn-light btn-sm" onClick={retry}>{t('common.retry')}</button>
-              {(e.code === 'VTON_RATE' || e.code === 'VTON_QUOTA' || e.code === 'VTON_TOKEN' || !hfToken.get()) && <button type="button" className="btn btn-glass btn-sm" onClick={() => setTokenOpen(true)}>{hfToken.get() ? t('hf.on') : t('hf.more')}</button>}
+              {showGemini && <button type="button" className="btn btn-glass btn-sm btn-gemini" onClick={() => setGemOpen(true)}>{gOn ? t('gemini.keyBtn') : t('gemini.connectShort')}</button>}
+              {!onlyGemini && (e.code === 'VTON_RATE' || e.code === 'VTON_QUOTA' || e.code === 'VTON_TOKEN' || !hfToken.get()) && <button type="button" className="btn btn-glass btn-sm" onClick={() => setTokenOpen(true)}>{hfToken.get() ? t('hf.on') : t('hf.more')}</button>}
               <button type="button" className="ai-cancel" onClick={gen.clearError}>{t('common.close')}</button>
             </div>
           </div>
         </div>
       )}
       <HfTokenModal open={tokenOpen} onClose={() => setTokenOpen(false)} />
+      <GeminiKeyModal open={gemOpen} onClose={() => setGemOpen(false)} />
     </>
   );
 }
@@ -185,10 +217,13 @@ export function AiStatus({ type }) {
     try { setList(await checkModels(type)); } catch { setList([]); } finally { setBusy(false); }
   }, [type]);
   useEffect(() => { check(); }, [check]);
+  const gOn = useGeminiOn();
   const names = vtonModelsFor(type);
-  if (!names.length) return <p className="ai-status-line muted small">{t('vton.onlyTops')}</p>;
+  const gem = gOn && <span className="ai-chip ok gem" title="Google Gemini"><i aria-hidden="true" />Gemini: {t('gemini.chipOn')}</span>;
+  if (!names.length) return gOn ? <div className="ai-status">{gem}</div> : <p className="ai-status-line muted small">{t('vton.onlyTops')}</p>;
   return (
     <div className="ai-status">
+      {gem}
       {(list || names.map((name) => ({ name, stage: busy ? 'CHECK' : 'UNKNOWN' }))).map((m) => {
         const cls = m.stage === 'RUNNING' ? 'ok' : m.stage === 'SLEEPING' || m.stage === 'BUILDING' || m.stage === 'APP_STARTING' ? 'wait' : m.stage === 'UNKNOWN' || m.stage === 'CHECK' ? 'unk' : 'bad';
         return (
@@ -232,4 +267,75 @@ export function HfTokenModal({ open, onClose }) {
       </div>
     </Modal>
   );
+}
+
+const MODEL_NOTE = { 'gemini-2.5-flash-image': 'gemini.m.flash', 'gemini-3.1-flash-image': 'gemini.m.flash2', 'gemini-3-pro-image': 'gemini.m.pro' };
+
+/**
+ * Свой ключ Google Gemini: мощнее бесплатных моделей и без дневного лимита, но платно (≈ $0.04 за фото).
+ * Ключ проверяется бесплатным запросом и хранится только в этом браузере.
+ */
+export function GeminiKeyModal({ open, onClose }) {
+  const { t, toast, errText } = useApp();
+  const [v, setV] = useState('');
+  const [model, setModel] = useState(geminiKey.model());
+  const [state, setState] = useState(null); // null | 'checking' | { error, detail }
+  useEffect(() => { if (open) { setV(geminiKey.get()); setModel(geminiKey.model()); setState(null); } }, [open]);
+  const save = async (e) => {
+    e.preventDefault();
+    const key = v.trim();
+    if (!geminiKey.valid(key)) { setState({ error: t('gemini.bad') }); return; }
+    setState('checking');
+    let note = 'gemini.saved';
+    try { await checkGeminiKey(key, model); } catch (x) {
+      // неверный ключ, страна или ограничение по сайтам — сразу говорим; сбой сети — сохраняем, проверится при генерации
+      if (['GEMINI_KEY', 'GEMINI_REGION', 'GEMINI_REFERRER'].includes(x.code)) { setState({ error: errText(x), detail: x.detail }); return; }
+      note = 'gemini.savedUnchecked';
+    }
+    geminiKey.set(key);
+    geminiKey.setModel(model);
+    toast(t(note), 'ok');
+    onClose();
+  };
+  const busy = state === 'checking';
+  return (
+    <Modal open={open} onClose={onClose} title={t('gemini.title')}>
+      <div className="live-settings gemini-settings">
+        <p>{t('gemini.about')}</p>
+        <ol>
+          <li>{t('gemini.step1')} <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">Google AI Studio → API keys</a></li>
+          <li>{t('gemini.step2')} <a href="https://ai.google.dev/gemini-api/docs/billing" target="_blank" rel="noreferrer">{t('gemini.billingLink')}</a></li>
+          <li>{t('gemini.step3')}</li>
+        </ol>
+        <form onSubmit={save}>
+          <label className="field">
+            <span className="field-label">{t('gemini.label')}</span>
+            <input className="input" type="password" value={v} onChange={(x) => { setV(x.target.value); setState(null); }} placeholder="AIza…" autoComplete="off" spellCheck="false" />
+          </label>
+          <fieldset className="gemini-models">
+            <legend className="field-label">{t('gemini.model')}</legend>
+            {GEMINI_MODELS.map((m) => (
+              <label key={m.id} className={`gemini-model${model === m.id ? ' on' : ''}`}>
+                <input type="radio" name="gemini-model" value={m.id} checked={model === m.id} onChange={() => setModel(m.id)} />
+                <span><b>{m.name}</b><small>{t(MODEL_NOTE[m.id])}</small></span>
+                <em>≈ ${m.price}</em>
+              </label>
+            ))}
+          </fieldset>
+          {state && state.error && <p className="field-error">{state.error}{state.detail ? <small className="gemini-detail">{state.detail}</small> : null}</p>}
+          <p className="muted small">{t('gemini.note')}</p>
+          <div className="row-gap">
+            <button className="btn" type="submit" disabled={busy}>{busy ? t('gemini.checking') : t('live.save')}</button>
+            {geminiKey.get() && <button className="btn btn-outline" type="button" disabled={busy} onClick={() => { geminiKey.set(''); setV(''); toast(t('gemini.removed')); onClose(); }}>{t('live.forget')}</button>}
+          </div>
+        </form>
+      </div>
+    </Modal>
+  );
+}
+
+/** Подпись под кнопкой генерации: какая нейросеть будет работать */
+export function geminiNote(t) {
+  const m = geminiModel(geminiKey.model());
+  return t('gemini.genNote', { m: m.name, p: m.price });
 }

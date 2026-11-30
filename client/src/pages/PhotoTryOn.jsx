@@ -4,7 +4,7 @@ import { Link, navigate } from '../lib/router.jsx';
 import { post, fileToDataUrl } from '../lib/api.js';
 import { media } from '../lib/format.js';
 import { vtonSupports, hfToken } from '../lib/vton.js';
-import AiProgress, { Compare, useAiGenerate, AiStatus, HfTokenModal, useVtonError, AiError } from '../components/AiProgress.jsx';
+import AiProgress, { Compare, useAiGenerate, AiStatus, HfTokenModal, useVtonError, AiError, GeminiKeyModal, useGeminiOn, geminiNote, reasonKey } from '../components/AiProgress.jsx';
 import { TryOnCatalog, TryOnProduct, ModeSwitch } from '../components/TryOnCatalog.jsx';
 import { GROUP, loadImage, garmentSource, garmentPreview, fitOnPhoto, garmentForAi } from '../lib/tryon-engine.js';
 import { IconBack, IconCamera, IconDownload, IconBag, IconClose, IconImage, IconSpark } from '../components/Icons.jsx';
@@ -58,6 +58,7 @@ export function AiResult({ result, product, onClose, onBuy, children }) {
         </div>
         {result.before ? <Compare before={result.before} after={result.image} /> : <img src={result.image} alt="" />}
         {ai && <p className="small res-meta">{t('res.aiMeta', { s: result.seconds || '—' })}{result.garment === 'drawing' ? ` ${t('res.drawing')}` : result.garment === 'photo' ? ` ${t('res.photo')}` : ''}</p>}
+        {ai && result.notice && <p className="small res-notice">{t('gemini.fellBack', { why: t(reasonKey(result.notice.code)) })}</p>}
         {!ai && <p className="small res-meta">{t('res.arMeta')}</p>}
         <p className="small">{result.id || result.savedToAccount ? (result.savedToAccount ? t('m.savedAccount') : user ? t('m.savedSession') : t('m.savedGuest')) : result.remote ? t('res.remote') : t('res.notSaved')}</p>
         <div className="row-gap">
@@ -82,6 +83,8 @@ export default function PhotoTryOn({ token, product: initial, onExit, onLive = n
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
   const [tokenOpen, setTokenOpen] = useState(false);
+  const [gemOpen, setGemOpen] = useState(false);
+  const gOn = useGeminiOn();
   const stage = useRef(null);
   const drag = useRef(null);
   const gs = garmentSource(product, color);
@@ -160,7 +163,7 @@ export default function PhotoTryOn({ token, product: initial, onExit, onLive = n
   const serverAi = !!meta?.features?.ai;
   const genAi = async () => {
     if (!photo.own) { toast(t('photo.needPhoto'), 'error'); return; }
-    if (!serverAi && !vtonSupports(product)) { toast(t('vton.onlyTops'), 'error'); return; }
+    if (!serverAi && !vtonSupports(product) && !gOn) { toast(t('vton.onlyTops'), 'error'); return; }
     if (serverAi) {
       setBusy('ai');
       try {
@@ -185,7 +188,7 @@ export default function PhotoTryOn({ token, product: initial, onExit, onLive = n
     if (!variant) { toast(t('product.selectSizeFirst'), 'error'); return; }
     if (await addToCart(variant.id, 1, { silent: true })) toast(t('toast.added'), 'ok');
   };
-  const supported = serverAi || vtonSupports(product);
+  const supported = serverAi || vtonSupports(product) || gOn;
   const label = !photo.own ? t('photo.mannequinBadge') : showAuto ? t('photo.previewBadge') : manual || auto.status === 'fail' ? t('photo.manualBadge') : t('photo.previewBadge');
 
   return (
@@ -245,15 +248,18 @@ export default function PhotoTryOn({ token, product: initial, onExit, onLive = n
               <IconSpark size={18} /> {busy === 'ai' || gen.busy ? t('photo.aiGenerating') : t('photo.aiReal')}
             </button>
             {!photo.own && <p className="pp-note">{t('photo.needPhoto')}</p>}
-            {!supported && <p className="pp-note">{t('vton.onlyTops')}</p>}
+            {!supported && <p className="pp-note">{t('vton.onlyTops')} <button type="button" className="link-muted small" onClick={() => setGemOpen(true)}>{t('gemini.allTypes')}</button></p>}
             {!serverAi && supported && (
               <>
                 <AiStatus type={product.type} />
-                <p className="pp-note">{t('vton.note')}</p>
-                <button type="button" className="link-muted small" onClick={() => setTokenOpen(true)}>{hfToken.get() ? t('hf.on') : t('hf.more')}</button>
+                <p className="pp-note">{gOn ? geminiNote(t) : t('vton.note')}</p>
+                <div className="pp-links">
+                  <button type="button" className="link-muted small pp-gemini" onClick={() => setGemOpen(true)}>{gOn ? t('gemini.on') : t('gemini.connect')}</button>
+                  <button type="button" className="link-muted small" onClick={() => setTokenOpen(true)}>{hfToken.get() ? t('hf.on') : t('hf.more')}</button>
+                </div>
               </>
             )}
-            {serverAi && <p className="pp-note">{t('photo.serverAi')}</p>}
+            {serverAi && <p className="pp-note">{t('photo.serverAi', { p: (meta && meta.features && meta.features.aiProvider) || 'FASHN AI' })}</p>}
             <button className="btn btn-glass btn-block btn-sm" onClick={savePreview} disabled={!!busy || !photo.own}><IconDownload size={16} /> {t('photo.savePreview')}</button>
           </section>
         </div>
@@ -262,6 +268,7 @@ export default function PhotoTryOn({ token, product: initial, onExit, onLive = n
       <AiError gen={gen} onRetry={finishAi} />
       <AiResult result={result} product={product} onClose={() => setResult(null)} onBuy={buy} />
       <HfTokenModal open={tokenOpen} onClose={() => setTokenOpen(false)} />
+      <GeminiKeyModal open={gemOpen} onClose={() => setGemOpen(false)} />
     </div>
   );
 }

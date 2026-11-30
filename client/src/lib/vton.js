@@ -15,10 +15,14 @@
  *  • свой токен Hugging Face (необязательно) хранится только в этом браузере и увеличивает дневной лимит.
  *
  * Ограничения: фото уходит на сервер Hugging Face, 30–90 секунд, лимит без входа — около 2 минут GPU в день.
+ *
+ * Если пользователь подключил свой ключ Google Gemini (gemini.js) — сначала пробуем Gemini: он мощнее,
+ * умеет и обувь с аксессуарами и не упирается в дневной лимит (но платный). Не получилось — бесплатные модели.
  */
 import { GROUP, loadImage, prepareProductPhoto } from './tryon-engine.js';
 import { media } from './format.js';
 import * as lite from './gradio-lite.js';
+import { geminiKey, geminiTryOn, personFrame } from './gemini.js';
 
 const CLIENT_URLS = ['https://cdn.jsdelivr.net/npm/@gradio/client@1/+esm', 'https://esm.sh/@gradio/client@1'];
 const HF_API = 'https://huggingface.co/api/spaces/';
@@ -133,6 +137,8 @@ const ORDER = { top: ['idm', 'leffa', 'catvton'], dress: ['leffa', 'catvton'], p
 export const vtonGroup = (type) => GROUP[type] || 'top';
 /** Умеют ли бесплатные нейросети эту вещь (обувь и аксессуары — нет) */
 export const vtonSupports = (product) => !!ORDER[vtonGroup(product && product.type)];
+/** Можно ли сгенерировать примерку этой вещи: бесплатные модели или подключённый Gemini (он умеет всё) */
+export const aiSupports = (product) => vtonSupports(product) || !!geminiKey.get();
 export const vtonModelsFor = (type) => (ORDER[vtonGroup(type)] || []).map((k) => VTON_MODELS[k].name);
 
 /* ---------- статус Space на Hugging Face ---------- */
@@ -318,12 +324,42 @@ async function fetchResult(url, signal) {
  */
 export async function freeTryOn({ personSrc, product, color, custom = null, hint = null, onStatus = () => {}, signal = null, timeoutMs = 240000 }) {
   if (typeof window !== 'undefined' && window.__NOIR_TEST_VTON) return window.__NOIR_TEST_VTON({ personSrc, product, custom, onStatus, signal });
-  const grp = vtonGroup(custom ? custom.type : product.type);
-  const order = ORDER[grp];
-  if (!order) throw err('VTON_UNSUPPORTED');
+  const type = custom ? custom.type : product.type;
+  const grp = vtonGroup(type);
+  const order = ORDER[grp] || null;
+  const gKey = geminiKey.get();
+  if (!order && !gKey) throw err('VTON_UNSUPPORTED');
   onStatus({ stage: 'check' });
+  const kind = custom ? 'custom' : garmentKind(color);
+  const garmentP = custom ? Promise.resolve(custom.blob) : garmentBlob(product, color);
+  const tried = [];
+  let gErr = null;
+  // 1) свой ключ Gemini: платно, без дневного лимита, умеет и обувь с аксессуарами
+  if (gKey) {
+    try {
+      const [person, garment] = await Promise.all([personFrame(personSrc), garmentP]);
+      if (signal && signal.aborted) throw err('VTON_CANCELLED');
+      const r = await geminiTryOn({
+        key: gKey, person, garment, group: grp, type, drawing: kind === 'drawing',
+        color: custom ? '' : (color && color.name && color.name.en) || '',
+        brand: custom ? '' : (product.brand && product.brand.name) || '',
+        name: custom ? '' : (product.name && product.name.en) || '',
+        onStatus, signal, timeoutMs: Math.min(timeoutMs, 150000),
+      });
+      return { ...r, remote: false, garment: kind };
+    } catch (e) {
+      if (e.code === 'VTON_CANCELLED') throw e;
+      if (!e.code) e.code = 'GEMINI_FAILED';
+      gErr = e;
+      tried.push({ model: 'Gemini', code: e.code || 'GEMINI_FAILED', detail: e.detail || String(e.message || '') });
+      console.warn('[NOIR AI] Gemini', e.code, e.detail || '');
+      if (!order) { e.tried = tried; throw e; } // обувь и аксессуары бесплатные модели не умеют
+      onStatus({ stage: 'next', model: 'Gemini' });
+    }
+  }
+  // 2) бесплатные нейросети Hugging Face
   const token = hfToken.get();
-  const [person, garment, layer] = await Promise.all([personBlob(personSrc, hint), custom ? custom.blob : garmentBlob(product, color), blank()]);
+  const [person, garment, layer] = await Promise.all([personBlob(personSrc, hint), garmentP, blank()]);
   if (signal && signal.aborted) throw err('VTON_CANCELLED');
   const desc = custom ? 'garment' : `${(product.brand && product.brand.name) || ''} ${TYPE_EN[product.type] || 'garment'}`.trim();
   const input = { person: person.blob, garment, layer, desc, grp };
@@ -333,7 +369,6 @@ export async function freeTryOn({ personSrc, product, color, custom = null, hint
     const sts = await Promise.all(VTON_MODELS[key].spaces.map((s) => spaceStatus(s)));
     plan[i] = { key, spaces: VTON_MODELS[key].spaces.filter((s, j) => usable(sts[j].stage)) };
   }));
-  const tried = [];
   let lastErr = null, res = null, quotaLeft = null;
   for (const { key, spaces } of plan) {
     const m = VTON_MODELS[key];
@@ -364,20 +399,23 @@ export async function freeTryOn({ personSrc, product, color, custom = null, hint
   }
   if (!res) {
     const e = lastErr || err('VTON_DOWN');
-    const codes = tried.map((x) => x.code);
+    const codes = tried.filter((x) => x.model !== 'Gemini').map((x) => x.code);
     if (codes.length && codes.every((c) => c === 'VTON_RATE')) e.code = 'VTON_RATE';
     else if (codes.length && codes.every((c) => c === 'VTON_DOWN' || c === 'VTON_NETWORK_FAIL' || c === 'VTON_PROTOCOL')) e.code = codes.includes('VTON_NETWORK_FAIL') ? 'VTON_NETWORK_FAIL' : 'VTON_DOWN';
     if (e.code === 'VTON_PROTOCOL') e.code = 'VTON_DOWN';
     e.tried = tried;
+    if (gErr) e.gemini = gErr.code;
     console.warn('[NOIR AI]', e.code, tried); // для диагностики в консоли браузера
     throw e;
   }
+  // Gemini не сработал, а бесплатная модель — да: покажем у результата, почему не Gemini
+  const notice = gErr ? { model: 'Gemini', code: gErr.code || 'GEMINI_FAILED' } : null;
   try {
     const image = await fetchResult(res.url, signal);
-    return { image, before: person.preview, model: res.model, space: res.space, seconds: res.seconds, remote: false, garment: custom ? 'custom' : garmentKind(color) };
+    return { image, before: person.preview, model: res.model, space: res.space, seconds: res.seconds, remote: false, garment: kind, notice };
   } catch (e) {
     if (e.code === 'VTON_CANCELLED' || (e.name === 'AbortError')) throw err('VTON_CANCELLED');
     // файл с сервера Hugging Face нельзя скопировать (например, CORS) — показываем по ссылке
-    return { image: res.url, before: person.preview, model: res.model, space: res.space, seconds: res.seconds, remote: true, garment: custom ? 'custom' : garmentKind(color) };
+    return { image: res.url, before: person.preview, model: res.model, space: res.space, seconds: res.seconds, remote: true, garment: kind, notice };
   }
 }

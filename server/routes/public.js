@@ -5,6 +5,7 @@ const S = require('../services');
 const { garmentSvg, brandMarkSvg } = require('../lib/garments');
 const qr = require('../lib/qr');
 const fashn = require('../lib/fashn');
+const gemini = require('../lib/gemini');
 const payments = require('../lib/payments');
 const { publicBaseUrl } = require('../lib/net');
 
@@ -24,7 +25,7 @@ module.exports = (r) => {
     return {
       brands, categories, colors: Object.values(colorMap), sizes,
       priceRange: { min: Math.min(...prices, 0), max: Math.max(...prices, 0) },
-      features: { ai: fashn.isConfigured(), live: require('../lib/decart').isConfigured(), onlinePayment: payments.isOnlineAvailable(), paymentProvider: payments.providerName() },
+      features: { ai: fashn.isConfigured() || gemini.isConfigured(), aiProvider: fashn.isConfigured() ? 'FASHN AI' : gemini.isConfigured() ? 'Google Gemini' : null, live: require('../lib/decart').isConfigured(), onlinePayment: payments.isOnlineAvailable(), paymentProvider: payments.providerName() },
       publicUrl: publicBaseUrl(ctx.req),
     };
   });

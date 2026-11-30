@@ -7,7 +7,7 @@ import { TryOnEngine, GROUP } from '../lib/tryon-engine.js';
 import { QrModal } from './QrModal.jsx';
 import { IconClose, IconMinus, IconHeart, IconHeartFill, IconDownload, IconQr, IconCamera, IconSwitch, IconSpark, IconImage } from './Icons.jsx';
 import { navigate } from '../lib/router.jsx';
-import { vtonSupports } from '../lib/vton.js';
+import { aiSupports } from '../lib/vton.js';
 import { garmentForAi } from '../lib/tryon-engine.js';
 import AiProgress, { Compare, useAiGenerate, useVtonError, AiError } from './AiProgress.jsx';
 import { TryOnCatalog } from './TryOnCatalog.jsx';
@@ -117,7 +117,7 @@ export default function TryOnWidget({ product: pageProduct, color: pageColor, on
   const genAi = async () => {
     if (!engine.current || !cam.ok || aiBusy || gen.busy) return;
     const serverAi = !!meta?.features?.ai;
-    if (!serverAi && !custom && !vtonSupports(product)) { toast(t('vton.onlyTops'), 'error'); return; }
+    if (!serverAi && !custom && !aiSupports(product)) { toast(t('vton.onlyTops'), 'error'); return; }
     const facing = engine.current.facing;
     const personImage = engine.current.rawFrame();
     if (serverAi) {

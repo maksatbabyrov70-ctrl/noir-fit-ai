@@ -4,6 +4,10 @@ const { fail, setCookie, sha256, randomToken, rateLimit, saveDataUrlImage } = re
 const S = require('../services');
 const qr = require('../lib/qr');
 const fashn = require('../lib/fashn');
+const gemini = require('../lib/gemini');
+
+/** Генеративная примерка на сервере: FASHN, иначе Google Gemini (ключи только в .env) */
+const aiProvider = () => (fashn.isConfigured() ? fashn : gemini.isConfigured() ? gemini : null);
 const decart = require('../lib/decart');
 const { publicBaseUrl } = require('../lib/net');
 
@@ -84,7 +88,7 @@ module.exports = (r) => {
     if (!p) fail(404, 'PRODUCT_NOT_FOUND');
     const all = S.loadCatalog();
     const more = all.filter((x) => x.id !== p.id && x.category.slug === p.category.slug).slice(0, 12).map(S.listCard);
-    return { session: { id: s.id, expiresAt: s.expires_at, linkedAccount: !!(s.user_id || ctx.user), colorId: s.color_id }, product: p, more, ai: fashn.isConfigured(), results: resultsFor(s.id) };
+    return { session: { id: s.id, expiresAt: s.expires_at, linkedAccount: !!(s.user_id || ctx.user), colorId: s.color_id }, product: p, more, ai: !!aiProvider(), results: resultsFor(s.id) };
   });
 
   r.post('/api/m/:token/event', (ctx) => {
@@ -113,7 +117,6 @@ module.exports = (r) => {
     return { id: Number(res.lastInsertRowid), image: url, kind: 'ar', savedToAccount: !!userId };
   });
 
-  /** Настоящая AI-генерация через FASHN (ключ только на сервере) */
   // Живая AI-примерка (Decart Lucy V-TON): выдаём браузеру короткоживущий токен
   r.post('/api/tryon/live-token', async (ctx) => {
     rateLimit(`live-ip:${ctx.ip}`, 30, 60 * 60000);
@@ -121,16 +124,19 @@ module.exports = (r) => {
     return decart.clientToken();
   });
 
+  /** Настоящая AI-генерация через FASHN или Google Gemini (ключ только на сервере) */
   r.post('/api/m/:token/ai', async (ctx) => {
     const s = sessionByToken(ctx.params.token);
     rateLimit(`ai:${s.id}`, 6, 10 * 60000);
     rateLimit(`ai-ip:${ctx.ip}`, 20, 60 * 60000);
     const { p, c } = checkProductColor(ctx.body.productId, ctx.body.colorId);
-    if (!fashn.isConfigured()) fail(503, 'AI_NOT_CONFIGURED');
+    const provider = aiProvider();
+    if (!provider) fail(503, 'AI_NOT_CONFIGURED');
     const okImg = (d) => /^data:image\/(png|jpeg|webp);base64,/.test(String(d || '')) && String(d).length < 9e6;
     if (!okImg(ctx.body.personImage) || !okImg(ctx.body.garmentImage)) fail(400, 'INVALID_IMAGE');
     pushEvent(s, 'ai_started', { productId: p.id });
-    const out = await fashn.tryOn({ personImage: ctx.body.personImage, garmentImage: ctx.body.garmentImage, garmentType: p.type });
+    const en = (x) => (x && typeof x === 'object' ? x.en || x.ru || '' : '');
+    const out = await provider.tryOn({ personImage: ctx.body.personImage, garmentImage: ctx.body.garmentImage, garmentType: p.type, color: en(c.name), brand: p.brand && p.brand.name, name: en(p.name) });
     let url;
     if (String(out.image).startsWith('data:')) url = saveDataUrlImage(out.image, 'tryon', 12 * 1024 * 1024);
     else {

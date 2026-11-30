@@ -30,7 +30,7 @@ Object.entries(dyn).forEach(([p, ks]) => ks.forEach((k) => used.add(p + k)));
 const serverCodes = new Set();
 for (const f of walk(path.join(root, 'server'))) for (const m of fs.readFileSync(f, 'utf8').matchAll(/fail\(\d+, '([A-Z_]+)'|\b([A-Z_]{4,})'(?=[,}])/g)) if (m[1]) serverCodes.add(m[1]);
 for (const f of walk(path.join(root, 'server'))) for (const m of fs.readFileSync(f, 'utf8').matchAll(/:\s*'([A-Z][A-Z_]{3,})'/g)) serverCodes.add(m[1]);
-['AI_NOT_CONFIGURED', 'AI_PROVIDER_ERROR', 'AI_GENERATION_FAILED', 'AI_TIMEOUT', 'NETWORK_ERROR', 'CSRF_CHECK_FAILED', 'PAYLOAD_TOO_LARGE', 'BAD_JSON'].forEach((c) => serverCodes.add(c));
+['AI_NOT_CONFIGURED', 'AI_PROVIDER_ERROR', 'AI_GENERATION_FAILED', 'AI_TIMEOUT', 'AI_BILLING', 'NETWORK_ERROR', 'CSRF_CHECK_FAILED', 'PAYLOAD_TOO_LARGE', 'BAD_JSON'].forEach((c) => serverCodes.add(c));
 const ignore = new Set(['ERROR', 'SAMEORIGIN', 'NULL', 'POST', 'PUMA', 'UNIQLO', 'FREESHIP']);
 serverCodes.forEach((c) => { if (!ignore.has(c)) used.add(`err.${c}`); });
 for (const k of used) if (!(k in ru)) { console.log(`unknown key used: ${k}`); errors++; }

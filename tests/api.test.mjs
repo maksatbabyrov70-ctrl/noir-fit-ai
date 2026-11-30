@@ -6,7 +6,7 @@ import fs from 'fs';
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const PORT = 3999;
 const dbDir = fs.mkdtempSync(path.join(os.tmpdir(), 'noir-'));
-const srv = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'server/index.js'], { cwd: root, env: { ...process.env, PORT: String(PORT), HTTPS_PORT: '3998', DB_PATH: path.join(dbDir, 't.db'), FASHN_API_KEY: '', PUBLIC_URL: 'https://shop.test' }, stdio: 'ignore' });
+const srv = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'server/index.js'], { cwd: root, env: { ...process.env, PORT: String(PORT), HTTPS_PORT: '3998', DB_PATH: path.join(dbDir, 't.db'), FASHN_API_KEY: '', GEMINI_API_KEY: '', PUBLIC_URL: 'https://shop.test' }, stdio: 'ignore' });
 const B = `http://localhost:${PORT}`;
 let cookie = '';
 const req = async (p, method = 'GET', body) => {

@@ -114,7 +114,8 @@ http.createServer(handle).listen(PORT, '0.0.0.0', () => {
   console.log(`  ▸ Компьютер:   http://localhost:${PORT}`);
   net.lanIPs().forEach((ip) => console.log(`  ▸ Локальная сеть: http://${ip}:${PORT}`));
   console.log(`  ▸ База данных: ${DB_PATH}`);
-  console.log(`  ▸ FASHN AI:    ${process.env.FASHN_API_KEY ? 'ключ подключён' : 'не подключён (AR-превью работает, AI-генерация отключена)'}`);
+  console.log(`  ▸ FASHN AI:    ${process.env.FASHN_API_KEY ? 'ключ подключён' : 'не подключён'}`);
+  console.log(`  ▸ Gemini:      ${process.env.GEMINI_API_KEY ? `ключ подключён (${require('./lib/gemini').label()})` : 'не подключён'}${process.env.FASHN_API_KEY || process.env.GEMINI_API_KEY ? '' : ' — AI-генерация идёт через бесплатные нейросети Hugging Face в браузере'}`);
 });
 
 const certDir = path.join(__dirname, '..', 'certs');

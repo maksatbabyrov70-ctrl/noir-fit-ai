@@ -8,7 +8,7 @@ import { ColorSizePicker } from './Product.jsx';
 import { TryOnEngine, garmentForAi, GROUP } from '../lib/tryon-engine.js';
 import { media, isDemo } from '../lib/format.js';
 import { startTryOnHere } from '../lib/tryon-start.js';
-import { vtonSupports } from '../lib/vton.js';
+import { aiSupports } from '../lib/vton.js';
 import AiProgress, { useAiGenerate, useVtonError, AiError } from '../components/AiProgress.jsx';
 import { TryOnCatalog, TryOnProduct, ModeSwitch } from '../components/TryOnCatalog.jsx';
 import { useLiveAI, LiveLayer, LiveSettings, LiveButton, useGarmentDrop, DropPill, useAiLook, AiLookLayer } from '../components/LiveAI.jsx';
@@ -297,7 +297,7 @@ export function MobileTryOn({ params }) {
   // AI-фото: кадр с камеры → нейросеть заново рисует вас в этой вещи
   const ai = async () => {
     if (!engine.current || gen.busy) return;
-    if (!st.ai && !custom && !vtonSupports(product)) { toast(t('vton.onlyTops'), 'error'); return; }
+    if (!st.ai && !custom && !aiSupports(product)) { toast(t('vton.onlyTops'), 'error'); return; }
     const facing = engine.current.facing;
     if (st.ai) {
       setBusy('ai');
