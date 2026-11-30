@@ -22,7 +22,7 @@ const dyn = {
   'pay.': ['cash', 'card_courier', 'online'], 'paystatus.': ['pay_on_delivery', 'paid', 'awaiting_payment'],
   'promo.': ['percent', 'fixed', 'shipping'], 'status.': ['new', 'confirmed', 'shipped', 'delivered', 'cancelled'],
   'qr.ev.': ['connected', 'camera_on', 'camera_error', 'tracking', 'product', 'color', 'size', 'added_to_cart', 'ai_started', 'ai_done', 'checkout'],
-  'tryon.s': ['1', '2', '3', '4'],
+  'tryon.s': ['1', '2', '3', '4'], 'vton.stage.': ['ok', 'wait', 'unk', 'bad'],
   'type.': ['tshirt', 'longsleeve', 'shirt', 'hoodie', 'jacket', 'puffer', 'pants', 'jeans', 'shorts', 'dress', 'skirt', 'sneakers', 'boots', 'cap', 'bag', 'backpack'],
 };
 Object.entries(dyn).forEach(([p, ks]) => ks.forEach((k) => used.add(p + k)));

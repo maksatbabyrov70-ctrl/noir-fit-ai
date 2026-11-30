@@ -1,44 +1,84 @@
 /**
- * Бесплатная генеративная примерка без своего сервера: открытые нейросети на Hugging Face
- * (бесплатные GPU ZeroGPU). Нейросеть сама «переодевает» человека на фото: складки, свет, посадка.
+ * Настоящая генеративная AI-примерка (без своего сервера): открытые нейросети на Hugging Face
+ * (бесплатные GPU ZeroGPU). Нейросеть заново рисует человека в выбранной вещи: складки, свет, посадка.
  *   верх   → IDM-VTON, затем Leffa, затем CatVTON (если предыдущая недоступна)
  *   низ    → Leffa (DressCode), затем CatVTON
  *   платье → Leffa (DressCode), затем CatVTON
- * Ограничения: фото уходит на сервер Hugging Face, 30–90 секунд, небольшой дневной лимит
- * (он общий для всех бесплатных GPU, поэтому при исчерпании лимита другие модели не пробуем).
+ *
+ * Что делается для надёжности:
+ *  • перед запуском проверяется статус каждого Space на Hugging Face (работает / спит / сломан) —
+ *    сломанные пропускаются, у CatVTON есть рабочее зеркало;
+ *  • сетевые сбои — одна повторная попытка, затем следующая модель;
+ *  • лимит бесплатных GPU (ZeroGPU) распознаётся по ответу: если оставшихся секунд хватит
+ *    «более лёгкой» модели — пробуем её, иначе честно сообщаем, сколько ждать;
+ *  • прогресс: очередь, ожидаемое время, шаги генерации (если Space их сообщает); генерацию можно отменить;
+ *  • свой токен Hugging Face (необязательно) хранится только в этом браузере и увеличивает дневной лимит.
+ *
+ * Ограничения: фото уходит на сервер Hugging Face, 30–90 секунд, лимит без входа — около 2 минут GPU в день.
  */
 import { GROUP, loadImage, prepareProductPhoto } from './tryon-engine.js';
 import { media } from './format.js';
 
 const CLIENT_URLS = ['https://cdn.jsdelivr.net/npm/@gradio/client@1/+esm', 'https://esm.sh/@gradio/client@1'];
+const HF_API = 'https://huggingface.co/api/spaces/';
 let clientMod = null;
 
+const err = (code, extra = {}) => Object.assign(new Error(code), { code, ...extra });
+
 async function gradio() {
+  if (typeof window !== 'undefined' && window.__NOIR_TEST_GRADIO) return window.__NOIR_TEST_GRADIO;
   if (clientMod) return clientMod;
   let last;
   for (const u of CLIENT_URLS) {
-    try { clientMod = await import(/* webpackIgnore: true */ u); return clientMod; } catch (e) { last = e; }
+    try {
+      const m = await import(/* webpackIgnore: true */ u);
+      if (m && m.Client && m.handle_file) { clientMod = m; return m; }
+    } catch (e) { last = e; }
   }
-  throw Object.assign(new Error('VTON_NETWORK'), { code: 'VTON_NETWORK', cause: last });
+  throw err('VTON_NETWORK', { cause: last });
 }
 
-const toBlob = (canvas, type = 'image/jpeg', q = 0.92) => new Promise((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error('BLOB'))), type, q));
-const withTimeout = (p, ms, code) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(Object.assign(new Error(code), { code })), ms))]);
+/** Свой токен Hugging Face (необязательно): хранится только в этом браузере, уходит только в Hugging Face */
+const TOKEN_KEY = 'noir_hf_token';
+export const hfToken = {
+  get() { try { return localStorage.getItem(TOKEN_KEY) || ''; } catch { return ''; } },
+  set(v) { try { const s = String(v || '').trim(); if (s) localStorage.setItem(TOKEN_KEY, s); else localStorage.removeItem(TOKEN_KEY); } catch { /* приватный режим */ } },
+  valid(v) { return /^hf_[A-Za-z0-9]{20,}$/.test(String(v || '').trim()); },
+};
 
-/** Фото человека → 768×1024 (3:4), обрезка по центру без искажений */
-async function personBlob(src) {
+const toBlob = (canvas, type = 'image/jpeg', q = 0.92) => new Promise((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error('BLOB'))), type, q));
+const sleep = (ms, signal) => new Promise((res, rej) => {
+  const t = setTimeout(res, ms);
+  if (signal) signal.addEventListener('abort', () => { clearTimeout(t); rej(err('VTON_CANCELLED')); }, { once: true });
+});
+const withTimeout = (p, ms, code) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(err(code)), ms))]);
+
+/**
+ * Фото человека → 768×1024 (3:4) без искажений. Кадр берётся вокруг человека:
+ * hint = { cx, top } в долях снимка (центр корпуса и верх головы), если поза известна.
+ */
+export async function personBlob(src, hint = null) {
   const img = await loadImage(src);
   const W = img.naturalWidth, H = img.naturalHeight;
-  let cw = W, ch = Math.round(W * 4 / 3);
+  let cw = W, ch = Math.round(W * 4 / 3), x0 = 0, y0 = 0;
   if (ch > H) { ch = H; cw = Math.round(H * 3 / 4); }
+  const cx = hint && Number.isFinite(hint.cx) ? hint.cx * W : W / 2;
+  x0 = Math.round(Math.min(W - cw, Math.max(0, cx - cw / 2)));
+  if (H > ch) {
+    // высокое фото: голова и плечи важнее ног — держим верх кадра
+    const top = hint && Number.isFinite(hint.top) ? hint.top * H - ch * 0.06 : (H - ch) * 0.22;
+    y0 = Math.round(Math.min(H - ch, Math.max(0, top)));
+  }
   const c = document.createElement('canvas'); c.width = 768; c.height = 1024;
-  c.getContext('2d').drawImage(img, (W - cw) / 2, (H - ch) / 2, cw, ch, 0, 0, 768, 1024);
+  const x = c.getContext('2d');
+  x.imageSmoothingQuality = 'high';
+  x.drawImage(img, x0, y0, cw, ch, 0, 0, 768, 1024);
   return { blob: await toBlob(c), preview: c.toDataURL('image/jpeg', 0.9) };
 }
 
-/** Вещь на белом фоне 768×1024: официальное фото без фона или аккуратный рисунок изделия */
+/** Вещь на белом фоне 768×1024: официальное фото без фона (если загружено) или аккуратный рисунок изделия */
 export async function garmentBlob(product, color) {
-  const imgs = color.images || [];
+  const imgs = (color && color.images) || [];
   const real = imgs.find((i) => i.kind === 'cutout') || imgs.find((i) => i.kind === 'upload');
   const c = document.createElement('canvas'); c.width = 768; c.height = 1024;
   const ctx = c.getContext('2d');
@@ -51,6 +91,8 @@ export async function garmentBlob(product, color) {
   ctx.drawImage(src, (768 - sw * s) / 2, (1024 - sh * s) / 2, sw * s, sh * s);
   return toBlob(c);
 }
+/** Какое изображение вещи уйдёт в нейросеть: фото товара или рисунок (для честной подписи) */
+export const garmentKind = (color) => ((color && color.images) || []).some((i) => i.kind === 'cutout' || i.kind === 'upload') ? 'photo' : 'drawing';
 
 /** Пустой прозрачный слой (CatVTON ждёт слой маски; пустой → маска строится автоматически) */
 let blankLayer = null;
@@ -63,81 +105,222 @@ async function blank() {
 
 const TYPE_EN = { tshirt: 'T-shirt', longsleeve: 'long sleeve top', shirt: 'shirt', hoodie: 'hoodie', jacket: 'jacket', puffer: 'puffer jacket', jeans: 'jeans', pants: 'trousers', shorts: 'shorts', dress: 'dress', skirt: 'skirt' };
 
-const MODELS = {
+/**
+ * Нейросети. gpu — сколько секунд GPU Space просит у ZeroGPU на один запуск (так он списывает лимит),
+ * expect — обычное время генерации без очереди (для полосы прогресса).
+ * spaces — основной Space и зеркала с тем же API (официальный CatVTON сейчас сломан у автора).
+ */
+export const VTON_MODELS = {
   idm: {
-    space: 'yisol/IDM-VTON', name: 'IDM-VTON', api: '/tryon',
+    name: 'IDM-VTON', spaces: ['yisol/IDM-VTON'], api: '/tryon', gpu: 60, expect: 45,
     args: ({ f, person, garment, desc }) => [{ background: f(person), layers: [], composite: null }, f(garment), desc, true, false, 30, 42],
   },
   leffa: {
-    space: 'franciszzj/Leffa', name: 'Leffa', api: '/leffa_predict_vt',
+    name: 'Leffa', spaces: ['franciszzj/Leffa'], api: '/leffa_predict_vt', gpu: 120, expect: 35,
     args: ({ f, person, garment, grp }) => [f(person), f(garment), false, 30, 2.5, 42,
       grp === 'top' ? 'viton_hd' : 'dress_code',
       grp === 'top' ? 'upper_body' : grp === 'dress' ? 'dresses' : 'lower_body', false],
   },
   catvton: {
-    space: 'zhengchong/CatVTON', name: 'CatVTON', api: '/submit_function',
+    name: 'CatVTON', spaces: ['zhengchong/CatVTON', 'multimodalart/CatVTON-zerogpu'], api: '/submit_function', gpu: 120, expect: 40,
     args: ({ f, person, garment, grp, layer }) => [{ background: f(person), layers: [f(layer)], composite: null }, f(garment),
       grp === 'top' ? 'upper' : grp === 'dress' ? 'overall' : 'lower', 30, 2.5, 42, 'result only'],
   },
 };
 const ORDER = { top: ['idm', 'leffa', 'catvton'], dress: ['leffa', 'catvton'], pants: ['leffa', 'catvton'], shorts: ['leffa', 'catvton'], skirt: ['leffa', 'catvton'] };
 
+export const vtonGroup = (type) => GROUP[type] || 'top';
 /** Умеют ли бесплатные нейросети эту вещь (обувь и аксессуары — нет) */
-export const vtonSupports = (product) => !!ORDER[GROUP[product.type] || 'top'];
+export const vtonSupports = (product) => !!ORDER[vtonGroup(product && product.type)];
+export const vtonModelsFor = (type) => (ORDER[vtonGroup(type)] || []).map((k) => VTON_MODELS[k].name);
 
-async function runModel(key, { Client, handle_file }, input, onStatus, timeoutMs) {
-  const m = MODELS[key];
-  onStatus({ stage: 'connect', model: m.name });
-  const app = await withTimeout(Client.connect(m.space), 30000, 'VTON_DOWN');
-  const job = app.submit(m.api, m.args({ ...input, f: handle_file }));
-  const timer = setTimeout(() => { try { job.cancel(); } catch { /* */ } }, timeoutMs);
-  let out = null, errMsg = '';
+/* ---------- статус Space на Hugging Face ---------- */
+const BROKEN = ['RUNTIME_ERROR', 'BUILD_ERROR', 'CONFIG_ERROR', 'NO_APP_FILE', 'PAUSED', 'STOPPED', 'DELETING'];
+const statusCache = new Map();
+
+/** Стадия Space: RUNNING | SLEEPING | BUILDING | RUNTIME_ERROR | PAUSED | … | UNKNOWN (не удалось узнать) */
+export async function spaceStatus(space, { fresh = false } = {}) {
+  if (typeof window !== 'undefined' && window.__NOIR_TEST_HF_STATUS) return window.__NOIR_TEST_HF_STATUS(space);
+  const c = statusCache.get(space);
+  if (!fresh && c && Date.now() - c.at < 120000) return c.value;
+  let value = { stage: 'UNKNOWN' };
+  try {
+    const r = await withTimeout(fetch(`${HF_API}${space}/runtime`, { cache: 'no-store' }), 8000, 'TIMEOUT');
+    if (r.ok) {
+      const j = await r.json();
+      value = { stage: String(j.stage || 'UNKNOWN').toUpperCase(), hardware: j.hardware && (j.hardware.current || j.hardware.requested) };
+    }
+  } catch { /* сеть или CORS — не блокируем, попробуем подключиться */ }
+  statusCache.set(space, { at: Date.now(), value });
+  return value;
+}
+const usable = (stage) => !BROKEN.includes(stage);
+
+/** Проверка всех нейросетей для экрана диагностики: [{ key, name, space, stage, ok }] */
+export async function checkModels(type = 'hoodie') {
+  const keys = ORDER[vtonGroup(type)] || ORDER.top;
+  return Promise.all(keys.map(async (key) => {
+    const m = VTON_MODELS[key];
+    for (const space of m.spaces) {
+      const st = await spaceStatus(space, { fresh: true });
+      if (usable(st.stage)) return { key, name: m.name, space, stage: st.stage, ok: true };
+      if (space === m.spaces[m.spaces.length - 1]) return { key, name: m.name, space, stage: st.stage, ok: false };
+    }
+    return { key, name: m.name, space: m.spaces[0], stage: 'UNKNOWN', ok: true };
+  }));
+}
+
+/* ---------- ошибки ---------- */
+const QUOTA_RE = /quota|exceeded your|gpu limit|daily limit|run out of|requested vs|ZeroGPU.*(limit|left)|too many requests|rate limit/i;
+const NET_RE = /fetch|network|connection|errored out|timed? ?out|ECONN|socket|50[234]|upstream|temporar|could not connect|Failed to fetch|Load failed/i;
+
+/** Разбор сообщения о лимите: сколько секунд GPU осталось и когда сбросится лимит */
+export function parseQuota(msg) {
+  const s = String(msg || '');
+  const left = /(\d+)\s*s\s*requested\s*vs\.?\s*(\d+)\s*s\s*left/i.exec(s);
+  const again = /try again in\s*([0-9:]+|\d+\s*(?:h|m|s|hours?|minutes?|seconds?)[^.]*)/i.exec(s);
+  return { requested: left ? Number(left[1]) : null, left: left ? Number(left[2]) : null, retryIn: again ? again[1].trim() : null };
+}
+
+function classify(msg) {
+  if (QUOTA_RE.test(msg)) return 'VTON_QUOTA';
+  if (NET_RE.test(msg)) return 'VTON_NETWORK_FAIL';
+  return 'VTON_FAILED';
+}
+
+/* ---------- запуск одной нейросети на одном Space ---------- */
+async function runOnSpace(space, key, lib, input, { onStatus, signal, timeoutMs, token }) {
+  const m = VTON_MODELS[key];
+  const t0 = Date.now();
+  const base = { model: m.name, space, expected: m.expect, startedAt: t0 };
+  onStatus({ ...base, stage: 'connect' });
+  // без events: ['status'] клиент Gradio сообщает только результат — ни очереди, ни текста ошибки
+  // (раньше из-за этого лимит GPU выглядел как «нейросеть не ответила»)
+  const opts = { events: ['data', 'status', 'log'] };
+  if (token) { opts.hf_token = token; opts.token = token; }
+  let app;
+  try {
+    app = await withTimeout(lib.Client.connect(space, opts), 45000, 'VTON_DOWN');
+  } catch (e) {
+    const msg = String((e && e.message) || e);
+    throw err(e.code === 'VTON_DOWN' ? 'VTON_DOWN' : classify(msg) === 'VTON_QUOTA' ? 'VTON_QUOTA' : 'VTON_DOWN', { detail: msg, model: m.name, space });
+  }
+  if (signal && signal.aborted) throw err('VTON_CANCELLED');
+  const job = app.submit(m.api, m.args({ ...input, f: lib.handle_file }));
+  let cancelled = false, timedOut = false;
+  const stop = () => { try { job.cancel(); } catch { /* уже завершено */ } };
+  const onAbort = () => { cancelled = true; stop(); };
+  if (signal) signal.addEventListener('abort', onAbort, { once: true });
+  const timer = setTimeout(() => { timedOut = true; stop(); }, timeoutMs);
+  let out = null, errMsg = '', genAt = 0;
   try {
     for await (const msg of job) {
+      if (cancelled || timedOut) break;
       if (msg.type === 'status') {
         if (msg.stage === 'error') { errMsg = msg.message || 'error'; break; }
-        if (msg.stage === 'pending') onStatus({ stage: 'queue', model: m.name, position: msg.position, eta: msg.eta });
-        else if (msg.stage === 'generating') onStatus({ stage: 'generating', model: m.name, eta: msg.eta });
+        if (msg.stage === 'pending') onStatus({ ...base, stage: 'queue', position: msg.position, size: msg.size, eta: msg.eta });
+        else if (msg.stage === 'generating') {
+          if (!genAt) genAt = Date.now();
+          const arr = Array.isArray(msg.progress_data) ? msg.progress_data : [];
+          const p1 = arr.find((x) => x && x.length), p2 = arr.find((x) => x && typeof x.progress === 'number');
+          const progress = p1 ? Math.min(1, ((p1.index ?? 0) + 1) / p1.length) : p2 ? Math.min(1, p2.progress) : null;
+          onStatus({ ...base, stage: 'generating', eta: msg.eta, progress, genAt });
+        }
+      } else if (msg.type === 'log' && (msg.level === 'warning' || msg.level === 'error') && msg.log) {
+        errMsg = msg.log; // ZeroGPU сообщает о лимите предупреждением
       } else if (msg.type === 'data') { out = msg.data; break; }
     }
-  } catch (e) { errMsg = String((e && e.message) || e); } finally { clearTimeout(timer); }
+  } catch (e) { errMsg = String((e && e.message) || e); } finally {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onAbort);
+  }
+  if (cancelled) throw err('VTON_CANCELLED');
   if (!out) {
-    const code = /quota|GPU|exceeded|login/i.test(errMsg) ? 'VTON_QUOTA' : errMsg ? 'VTON_FAILED' : 'VTON_TIMEOUT';
-    throw Object.assign(new Error(code), { code, detail: errMsg });
+    const code = timedOut ? 'VTON_TIMEOUT' : classify(errMsg);
+    throw err(code, { detail: errMsg, model: m.name, space, quota: code === 'VTON_QUOTA' ? parseQuota(errMsg) : null });
   }
   const file = out[0];
   const url = typeof file === 'string' ? file : file && (file.url || file.path);
-  if (!url) throw Object.assign(new Error('VTON_FAILED'), { code: 'VTON_FAILED' });
-  return { url, model: m.name };
+  if (!url) throw err('VTON_FAILED', { detail: 'empty result', model: m.name, space });
+  onStatus({ ...base, stage: 'download', progress: 1, genAt });
+  return { url, model: m.name, space, seconds: Math.round((Date.now() - t0) / 1000) };
+}
+
+/** Результат нейросети → data:URL (чтобы сохранить в «Мои примерки» и скачать) + проверка, что это картинка */
+async function fetchResult(url, signal) {
+  const r = await fetch(url, { signal });
+  if (!r.ok) throw err('VTON_FAILED', { detail: `result HTTP ${r.status}` });
+  const b = await r.blob();
+  if (!/^image\//.test(b.type || 'image/') || b.size < 2000) throw err('VTON_FAILED', { detail: 'result is not an image' });
+  const image = await new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = no; fr.readAsDataURL(b); });
+  await loadImage(image); // картинка действительно открывается
+  return image;
 }
 
 /**
- * Запуск генерации. onStatus({ stage: 'connect'|'queue'|'generating', model, position, eta })
- * Возвращает { image, before, model } — image: data:URL (или ссылка на файл Space, если его нельзя скопировать).
+ * Запуск генерации.
+ * onStatus({ stage: 'check'|'connect'|'queue'|'generating'|'download'|'retry'|'next', model, space, position, eta, progress, expected, startedAt })
+ * signal — AbortSignal для кнопки «Отменить».
+ * Возвращает { image, before, model, space, remote, seconds, garment: 'photo'|'drawing' }.
  */
-export async function freeTryOn({ personSrc, product, color, custom = null, onStatus = () => {}, timeoutMs = 180000 }) {
-  if (typeof window !== 'undefined' && window.__NOIR_TEST_VTON) return window.__NOIR_TEST_VTON({ personSrc, product, custom, onStatus }); // для тестов без сети
-  const grp = GROUP[custom ? custom.type : product.type] || 'top';
+export async function freeTryOn({ personSrc, product, color, custom = null, hint = null, onStatus = () => {}, signal = null, timeoutMs = 240000 }) {
+  if (typeof window !== 'undefined' && window.__NOIR_TEST_VTON) return window.__NOIR_TEST_VTON({ personSrc, product, custom, onStatus, signal });
+  const grp = vtonGroup(custom ? custom.type : product.type);
   const order = ORDER[grp];
-  if (!order) throw Object.assign(new Error('VTON_UNSUPPORTED'), { code: 'VTON_UNSUPPORTED' });
-  onStatus({ stage: 'connect' });
-  const [lib, person, garment, layer] = await Promise.all([gradio(), personBlob(personSrc), custom ? custom.blob : garmentBlob(product, color), blank()]);
+  if (!order) throw err('VTON_UNSUPPORTED');
+  onStatus({ stage: 'check' });
+  const token = hfToken.get();
+  const [lib, person, garment, layer] = await Promise.all([gradio(), personBlob(personSrc, hint), custom ? custom.blob : garmentBlob(product, color), blank()]);
+  if (signal && signal.aborted) throw err('VTON_CANCELLED');
   const desc = custom ? 'garment' : `${(product.brand && product.brand.name) || ''} ${TYPE_EN[product.type] || 'garment'}`.trim();
   const input = { person: person.blob, garment, layer, desc, grp };
-  let lastErr = null, res = null;
-  for (const key of order) {
-    try { res = await runModel(key, lib, input, onStatus, timeoutMs); break; } catch (e) {
-      lastErr = e;
-      if (e.code === 'VTON_QUOTA') break; // лимит бесплатных GPU общий — другие модели тоже откажут
+  // какие Space сейчас живы (параллельно, кэш 2 минуты)
+  const plan = [];
+  await Promise.all(order.map(async (key, i) => {
+    const sts = await Promise.all(VTON_MODELS[key].spaces.map((s) => spaceStatus(s)));
+    plan[i] = { key, spaces: VTON_MODELS[key].spaces.filter((s, j) => usable(sts[j].stage)) };
+  }));
+  const tried = [];
+  let lastErr = null, res = null, quotaLeft = null;
+  for (const { key, spaces } of plan) {
+    const m = VTON_MODELS[key];
+    if (!spaces.length) { tried.push({ model: m.name, code: 'VTON_DOWN' }); continue; }
+    if (quotaLeft != null && m.gpu > quotaLeft) { tried.push({ model: m.name, code: 'VTON_QUOTA' }); continue; }
+    for (const space of spaces) {
+      for (let attempt = 0; attempt < 2 && !res; attempt++) {
+        try {
+          res = await runOnSpace(space, key, lib, input, { onStatus, signal, timeoutMs, token });
+        } catch (e) {
+          if (e.code === 'VTON_CANCELLED') throw e;
+          lastErr = e;
+          if (e.code === 'VTON_NETWORK_FAIL' && attempt === 0) { onStatus({ stage: 'retry', model: m.name, space }); await sleep(2500, signal); continue; }
+          break;
+        }
+      }
+      if (res) break;
+      if (lastErr && lastErr.code === 'VTON_QUOTA') {
+        // лимит общий для всех Space; если секунд хватит более лёгкой модели — попробуем её
+        quotaLeft = lastErr.quota && lastErr.quota.left != null ? lastErr.quota.left : 0;
+        break;
+      }
     }
+    if (res) break;
+    tried.push({ model: m.name, code: lastErr ? lastErr.code : 'VTON_DOWN' });
+    onStatus({ stage: 'next', model: m.name });
   }
-  if (!res) throw lastErr || Object.assign(new Error('VTON_DOWN'), { code: 'VTON_DOWN' });
-  // копируем результат к себе (data:URL), чтобы его можно было сохранить в «Мои примерки»
+  if (!res) {
+    const e = lastErr || err('VTON_DOWN');
+    if (tried.length && tried.every((x) => x.code === 'VTON_DOWN')) e.code = 'VTON_DOWN';
+    if (e.code === 'VTON_NETWORK_FAIL') e.code = 'VTON_DOWN';
+    e.tried = tried;
+    throw e;
+  }
   try {
-    const b = await (await fetch(res.url)).blob();
-    const image = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(b); });
-    return { image, before: person.preview, model: res.model, remote: false };
-  } catch {
-    return { image: res.url, before: person.preview, model: res.model, remote: true };
+    const image = await fetchResult(res.url, signal);
+    return { image, before: person.preview, model: res.model, space: res.space, seconds: res.seconds, remote: false, garment: custom ? 'custom' : garmentKind(color) };
+  } catch (e) {
+    if (e.code === 'VTON_CANCELLED' || (e.name === 'AbortError')) throw err('VTON_CANCELLED');
+    // файл с сервера Hugging Face нельзя скопировать (например, CORS) — показываем по ссылке
+    return { image: res.url, before: person.preview, model: res.model, space: res.space, seconds: res.seconds, remote: true, garment: custom ? 'custom' : garmentKind(color) };
   }
 }

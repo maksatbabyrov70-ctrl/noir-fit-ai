@@ -191,13 +191,14 @@ await m.waitForSelector('.cam-result img', { timeout: 8000 });
 ok(true, 'кадр примерки сохранён');
 await m.screenshot({ path: `${OUT}/07-phone-camera.png` });
 await m.click('.cam-result .cam-btn');
+await m.click('.sheet-handle');
+await m.waitForSelector('.cam-sheet.open .top-info');
 ok(await m.locator('.cam-action.ai').isEnabled() && (await m.textContent('.cam-note')).includes('Hugging Face'), 'без ключа FASHN включается бесплатная AI-примерка (с честным предупреждением)');
 await d.waitForSelector('.qr-results img', { timeout: 6000 });
 ok(true, 'результат примерки появился на компьютере');
 
 step('Телефон: покупка');
-await m.click('.sheet-handle');
-await m.click('.cam-sheet-body .size-btn:not([disabled]) >> nth=0');
+await m.click('.cam-sheet .top-info .size-btn:not([disabled]) >> nth=0');
 await m.click('.cam-action.buy');
 await m.waitForSelector('.checkout-form');
 ok(true, 'кнопка «Купить» ведёт к оформлению');

@@ -2,18 +2,18 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useApp } from '../lib/store.jsx';
 import { Link, navigate } from '../lib/router.jsx';
 import { post, fileToDataUrl } from '../lib/api.js';
-import { media, isDemo } from '../lib/format.js';
-import { freeTryOn, vtonSupports } from '../lib/vton.js';
-import AiProgress, { Compare } from '../components/AiProgress.jsx';
-import { ColorSizePicker } from './Product.jsx';
+import { media } from '../lib/format.js';
+import { vtonSupports, hfToken } from '../lib/vton.js';
+import AiProgress, { Compare, useAiGenerate, AiStatus, HfTokenModal, useVtonError } from '../components/AiProgress.jsx';
+import { TryOnCatalog, TryOnProduct, ModeSwitch } from '../components/TryOnCatalog.jsx';
 import { GROUP, loadImage, garmentSource, garmentPreview, fitOnPhoto, garmentForAi } from '../lib/tryon-engine.js';
 import { IconBack, IconCamera, IconDownload, IconBag, IconClose, IconImage, IconSpark } from '../components/Icons.jsx';
 
 /**
- * Примерка по фото: снимок с камеры телефона (через системное приложение камеры) или загруженное фото.
- * Работает там, где живая камера недоступна (например, в окне Claude).
- * На своём фото нейросеть сама находит фигуру и сажает вещь (плечи, рукава, талия, силуэт);
- * если модель не загрузилась или фигуры не видно — вещь можно посадить вручную пальцем/мышью.
+ * Режим 2 — примерка по фотографии.
+ * 1) своё фото (камера телефона или файл), 2) вещь из каталога, 3) AI-генерация: нейросеть заново рисует
+ * человека в этой вещи (IDM-VTON / Leffa / CatVTON на Hugging Face или FASHN AI на сервере).
+ * До генерации показывается быстрый ПРЕДПРОСМОТР — это наложение по позе, и так и подписано.
  */
 const START = {
   top: { x: 50, y: 40, w: 62, r: 0 }, dress: { x: 50, y: 50, w: 64, r: 0 }, pants: { x: 50, y: 66, w: 48, r: 0 },
@@ -22,12 +22,58 @@ const START = {
 };
 
 function mannequin() {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 900"><defs><radialGradient id="b" cx=".5" cy=".35" r=".8"><stop offset="0" stop-color="#3a3a3a"/><stop offset="1" stop-color="#0d0d0d"/></radialGradient><linearGradient id="s" x1="0" x2="1"><stop offset="0" stop-color="#d9d4cc"/><stop offset=".5" stop-color="#efebe5"/><stop offset="1" stop-color="#cfc9c0"/></linearGradient></defs><rect width="600" height="900" fill="url(#b)"/><g fill="url(#s)"><ellipse cx="300" cy="105" rx="46" ry="56"/><rect x="282" y="150" width="36" height="34" rx="10"/><path d="M200 190 Q300 170 400 190 L420 330 Q412 450 392 560 L208 560 Q188 450 180 330 Z"/><path d="M200 196 L150 360 L136 500 L162 504 L184 372 L214 260 Z"/><path d="M400 196 L450 360 L464 500 L438 504 L416 372 L386 260 Z"/><path d="M210 555 L292 555 L286 830 L238 830 Z"/><path d="M308 555 L390 555 L362 830 L314 830 Z"/></g><ellipse cx="300" cy="860" rx="150" ry="14" fill="#000" opacity=".5"/></svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 900"><defs><radialGradient id="b" cx=".5" cy=".35" r=".8"><stop offset="0" stop-color="#2a2a2e"/><stop offset="1" stop-color="#0b0b0c"/></radialGradient><linearGradient id="s" x1="0" x2="1"><stop offset="0" stop-color="#d9d4cc"/><stop offset=".5" stop-color="#efebe5"/><stop offset="1" stop-color="#cfc9c0"/></linearGradient></defs><rect width="600" height="900" fill="url(#b)"/><g fill="url(#s)"><ellipse cx="300" cy="105" rx="46" ry="56"/><rect x="282" y="150" width="36" height="34" rx="10"/><path d="M200 190 Q300 170 400 190 L420 330 Q412 450 392 560 L208 560 Q188 450 180 330 Z"/><path d="M200 196 L150 360 L136 500 L162 504 L184 372 L214 260 Z"/><path d="M400 196 L450 360 L464 500 L438 504 L416 372 L386 260 Z"/><path d="M210 555 L292 555 L286 830 L238 830 Z"/><path d="M308 555 L390 555 L362 830 L314 830 Z"/></g><ellipse cx="300" cy="860" rx="150" ry="14" fill="#000" opacity=".5"/></svg>`;
   return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
 }
 
-export default function PhotoTryOn({ token, product: initial, more = [], onExit }) {
-  const { t, tr, toast, errText, addToCart, user, meta } = useApp();
+/** Фото с телефона бывает 12 Мп — уменьшаем до 1600 px (быстрее, без зависаний), поворот по EXIF применяет браузер */
+async function normalizePhoto(file) {
+  const src = await fileToDataUrl(file);
+  const img = await loadImage(src);
+  const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+  if (k === 1 && /^data:image\/jpe?g/.test(src)) return { src, ratio: img.naturalHeight / img.naturalWidth };
+  const c = document.createElement('canvas');
+  c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+  const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
+  return { src: c.toDataURL('image/jpeg', 0.92), ratio: c.height / c.width };
+}
+
+const canShareFiles = () => { try { return !!(navigator.canShare && navigator.canShare({ files: [new File([new Blob(['x'], { type: 'image/jpeg' })], 'x.jpg', { type: 'image/jpeg' })] })); } catch { return false; } };
+async function shareImage(dataUrl, title) {
+  const b = await (await fetch(dataUrl)).blob();
+  await navigator.share({ files: [new File([b], 'noir-fit-ai-tryon.jpg', { type: b.type || 'image/jpeg' })], title });
+}
+
+/** Результат AI: до/после, какая модель, скачать, поделиться, купить */
+export function AiResult({ result, product, onClose, onBuy, children }) {
+  const { t, user } = useApp();
+  if (!result) return null;
+  const ai = result.kind === 'ai';
+  return (
+    <div className="cam-result" role="dialog" aria-label={ai ? t('tryon.kindAi') : t('tryon.kindAr')}>
+      <div className="cam-result-inner">
+        <div className="row-between">
+          <span className={`tag ${ai ? 'tag-ai' : ''}`}>{ai ? `${t('tryon.kindAi')}${result.model ? ` · ${result.model}` : ''}` : t('tryon.kindAr')}</span>
+          <button className="cam-btn" onClick={onClose} aria-label={t('common.close')}><IconClose /></button>
+        </div>
+        {result.before ? <Compare before={result.before} after={result.image} /> : <img src={result.image} alt="" />}
+        {ai && <p className="small res-meta">{t('res.aiMeta', { s: result.seconds || '—' })}{result.garment === 'drawing' ? ` ${t('res.drawing')}` : result.garment === 'photo' ? ` ${t('res.photo')}` : ''}</p>}
+        {!ai && <p className="small res-meta">{t('res.arMeta')}</p>}
+        <p className="small">{result.id || result.savedToAccount ? (result.savedToAccount ? t('m.savedAccount') : user ? t('m.savedSession') : t('m.savedGuest')) : result.remote ? t('res.remote') : t('res.notSaved')}</p>
+        <div className="row-gap">
+          <a className="btn btn-light" href={result.image} download="noir-fit-ai-tryon.jpg" target={result.remote ? '_blank' : undefined} rel="noreferrer"><IconDownload size={16} /> {t('common.download')}</a>
+          {!result.remote && canShareFiles() && <button className="btn btn-glass" onClick={() => shareImage(result.image, product ? product.brand.name : 'NOIR FIT AI').catch(() => {})}>{t('res.share')}</button>}
+          {onBuy && <button className="btn btn-glass" onClick={onBuy}><IconBag size={16} /> {t('m.buy')}</button>}
+          {user && (result.id || result.savedToAccount) && <Link className="btn btn-glass" to="/account/tryons">{t('account.tryons')}</Link>}
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+export default function PhotoTryOn({ token, product: initial, onExit, onLive = null }) {
+  const { t, tr, toast, errText, addToCart, meta } = useApp();
   const [product, setProduct] = useState(initial);
   const [color, setColor] = useState(initial.colors[0]);
   const [variant, setVariant] = useState(null);
@@ -35,45 +81,42 @@ export default function PhotoTryOn({ token, product: initial, more = [], onExit 
   const [pos, setPos] = useState(START[GROUP[initial.type] || 'top']);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
+  const [tokenOpen, setTokenOpen] = useState(false);
   const stage = useRef(null);
   const drag = useRef(null);
   const gs = garmentSource(product, color);
   const [garment, setGarment] = useState(media(gs.src));
   const [auto, setAuto] = useState({ status: 'idle' }); // idle | working | done | fail
   const [manual, setManual] = useState(false);
+  const gen = useAiGenerate();
+  const vErr = useVtonError();
   useEffect(() => {
     let off = false;
     garmentPreview(media(gs.src), product.type, gs.productPhoto).then((u) => { if (!off) setGarment(u); }).catch(() => setGarment(media(gs.src)));
     return () => { off = true; };
   }, [gs.src, product.type]);
-  // AI-посадка: запускается на каждом своём фото и при смене вещи/цвета
+  // предпросмотр по позе: на каждом своём фото и при смене вещи/цвета
   useEffect(() => {
-    if (!photo.own || manual) return;
+    if (!photo.own || manual) return undefined;
     let off = false;
     setAuto({ status: 'working' });
     fitOnPhoto(photo.src, { src: media(gs.src), type: product.type, hex: color.hex, productPhoto: gs.productPhoto, product })
-      .then((r) => { if (!off) setAuto(r.ok ? { status: 'done', image: r.image } : { status: 'fail', code: r.code }); })
+      .then((r) => { if (!off) setAuto(r.ok ? { status: 'done', image: r.image, pose: r.pose } : { status: 'fail', code: r.code, pose: r.pose }); })
       .catch(() => { if (!off) setAuto({ status: 'fail', code: 'MODEL_FAILED' }); });
     return () => { off = true; };
   }, [photo.src, photo.own, gs.src, color.hex, product.type, manual]);
   const showAuto = photo.own && !manual && auto.status === 'done';
-  const all = [initial, ...more].filter((x, i, a) => a.findIndex((y) => y.id === x.id) === i);
-
   useEffect(() => { setPos(START[GROUP[product.type] || 'top']); }, [product.id]);
 
   const pick = async (file) => {
     if (!file) return;
     try {
-      const src = await fileToDataUrl(file);
-      const img = await loadImage(src);
-      setManual(false);
-      setPhoto({ src, ratio: img.naturalHeight / img.naturalWidth, own: true });
+      const p = await normalizePhoto(file);
+      setManual(false); setResult(null);
+      setPhoto({ ...p, own: true });
     } catch { toast(t('err.INVALID_IMAGE'), 'error'); }
   };
-  const switchProduct = (x) => {
-    const full = x.colors[0].images ? x : { ...x, colors: x.colors.map((c) => ({ ...c, images: [{ id: 0, url: c.image, kind: 'generated' }] })) };
-    setProduct(full); setColor(full.colors[0]); setVariant(null);
-  };
+  const choose = (p, c) => { setProduct(p); setColor(c); setVariant(null); };
 
   const onDown = (e) => {
     e.preventDefault();
@@ -101,45 +144,54 @@ export default function PhotoTryOn({ token, product: initial, more = [], onExit 
     ctx.drawImage(g, -gw / 2, -gh / 2, gw, gh);
     return c.toDataURL('image/jpeg', 0.9);
   };
-  const save = async () => {
+  const saveResult = async (image) => {
+    try { return await post(`/api/m/${token}/results`, { image, productId: product.id, colorId: color.id }); } catch { return {}; }
+  };
+  // сохранить предпросмотр (честно подписан как наложение)
+  const savePreview = async () => {
     setBusy(true);
     try {
-      const r = await post(`/api/m/${token}/results`, { image: showAuto ? auto.image : await compose(), productId: product.id, colorId: color.id });
-      setResult(r);
+      const image = showAuto ? auto.image : await compose();
+      const r = await post(`/api/m/${token}/results`, { image, productId: product.id, colorId: color.id });
+      setResult({ ...r, image, kind: 'ar' });
     } catch (e) { toast(errText(e), 'error'); } finally { setBusy(false); }
   };
-  // фотореалистичная генерация (FASHN AI) — только на сервере с ключом
-  const freeAi = !meta?.features?.ai;
-  const [aiStage, setAiStage] = useState(null);
+  // настоящая генерация: FASHN AI на сервере (если подключён) или открытые нейросети на Hugging Face
+  const serverAi = !!meta?.features?.ai;
   const genAi = async () => {
-    if (freeAi && !vtonSupports(product)) { toast(t('vton.onlyTops'), 'error'); return; }
-    setBusy('ai');
-    try {
-      if (!freeAi) {
+    if (!photo.own) { toast(t('photo.needPhoto'), 'error'); return; }
+    if (!serverAi && !vtonSupports(product)) { toast(t('vton.onlyTops'), 'error'); return; }
+    if (serverAi) {
+      setBusy('ai');
+      try {
         const personImage = photo.src, garmentImage = await garmentForAi(product, color);
         const r = await post(`/api/m/${token}/ai`, { personImage, garmentImage, productId: product.id, colorId: color.id });
-        setResult(r);
-      } else {
-        // бесплатная генеративная примерка (IDM-VTON на Hugging Face)
-        const r = await freeTryOn({ personSrc: photo.src, product, color, onStatus: setAiStage });
-        let saved = {};
-        if (!r.remote) { try { saved = await post(`/api/m/${token}/results`, { image: r.image, productId: product.id, colorId: color.id }); } catch { /* показываем и без сохранения */ } }
-        setResult({ ...saved, image: r.image, before: r.before, kind: 'ai' });
-      }
-    } catch (e) { toast(errText(e), 'error'); } finally { setBusy(false); setAiStage(null); }
+        setResult({ ...r, before: photo.src, kind: 'ai', model: r.model || 'FASHN AI' });
+      } catch (e) { toast(vErr(e), 'error'); } finally { setBusy(false); }
+      return;
+    }
+    const r = await gen.run({ personSrc: photo.src, product, color, hint: auto.pose || null });
+    if (!r) return;
+    const saved = r.remote ? {} : await saveResult(r.image);
+    setResult({ ...saved, ...r, kind: 'ai' });
   };
-  const aiText = aiStage ? (aiStage.stage === 'queue' ? t('vton.queue', { n: aiStage.position ?? '…' }) : aiStage.stage === 'generating' ? t('vton.generating') : t('vton.connect')) : null;
   const buy = async () => {
     if (!variant) { toast(t('product.selectSizeFirst'), 'error'); return; }
     if (await addToCart(variant.id, 1, { silent: true })) navigate('/checkout');
   };
+  const add = async () => {
+    if (!variant) { toast(t('product.selectSizeFirst'), 'error'); return; }
+    if (await addToCart(variant.id, 1, { silent: true })) toast(t('toast.added'), 'ok');
+  };
+  const supported = serverAi || vtonSupports(product);
+  const label = !photo.own ? t('photo.mannequinBadge') : showAuto ? t('photo.previewBadge') : manual || auto.status === 'fail' ? t('photo.manualBadge') : t('photo.previewBadge');
 
   return (
     <div className="photo-try">
       <div className="photo-top">
-        <button className="icon-btn" onClick={onExit} aria-label={t('common.back')}><IconBack /></button>
-        <div><small>{product.brand.name}</small><strong>{tr(product.name)}</strong></div>
-        <span className="tag tag-light">{t('photo.mode')}</span>
+        <button className="cam-btn" onClick={onExit} aria-label={t('common.back')}><IconBack /></button>
+        <div className="photo-top-title"><small>NOIR FIT AI</small><strong>{t('photo.mode')}</strong></div>
+        {onLive && <ModeSwitch mode="photo" onChange={(m) => { if (m === 'live') onLive(); }} />}
       </div>
       <div className="photo-layout">
         <div className="photo-stage-wrap">
@@ -150,57 +202,63 @@ export default function PhotoTryOn({ token, product: initial, more = [], onExit 
                 style={{ left: `${pos.x}%`, top: `${pos.y}%`, width: `${pos.w}%`, transform: `translate(-50%, -50%) rotate(${pos.r}deg)` }}
                 onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} />}
             </>}
-            {photo.own && !manual && auto.status === 'working' && <div className="photo-scan"><span /><p><IconSpark size={16} /> {t('photo.aiWorking')}</p></div>}
+            {photo.own && !manual && auto.status === 'working' && <div className="photo-scan"><span /><p>{t('photo.aiWorking')}</p></div>}
+            <span className="photo-badge">{label}</span>
           </div>
-          {photo.own && !manual && auto.status === 'done' && <p className="photo-ai-ok"><IconSpark size={15} /> {t('photo.aiDone')} <button className="link-muted small" onClick={() => setManual(true)}>{t('photo.toManual')}</button></p>}
+          {photo.own && !manual && auto.status === 'done' && <p className="photo-ai-ok">{t('photo.aiDone')} <button className="link-muted small" onClick={() => setManual(true)}>{t('photo.toManual')}</button></p>}
           {photo.own && !manual && auto.status === 'fail' && <p className="photo-ai-fail">{t(`photo.aiFail.${auto.code}`, {}) !== `photo.aiFail.${auto.code}` ? t(`photo.aiFail.${auto.code}`) : t('photo.aiFail.MODEL_FAILED')} {t('photo.dragHint')}</p>}
-          {photo.own && manual && <p className="muted small center">{t('photo.dragHint')} <button className="link-muted small" onClick={() => setManual(false)}>{t('photo.toAuto')}</button></p>}
-          {!photo.own && <p className="muted small center">{t('photo.mannequinHint')}</p>}
+          {photo.own && manual && (
+            <div className="photo-manual">
+              <p className="small">{t('photo.dragHint')} <button className="link-muted small" onClick={() => setManual(false)}>{t('photo.toAuto')}</button></p>
+              <div className="photo-sliders">
+                <label><span>{t('photo.size')}</span><input type="range" min="10" max="100" value={pos.w} onChange={(e) => setPos({ ...pos, w: Number(e.target.value) })} /></label>
+                <label><span>{t('photo.rotate')}</span><input type="range" min="-30" max="30" value={pos.r} onChange={(e) => setPos({ ...pos, r: Number(e.target.value) })} /></label>
+              </div>
+            </div>
+          )}
+          {!photo.own && <p className="photo-hint">{t('photo.mannequinHint')}</p>}
         </div>
         <div className="photo-panel">
-          <div className="photo-upload">
-            <label className="btn btn-block"><IconCamera size={18} /> {t('photo.take')}
-              <input type="file" accept="image/*" capture="user" hidden onChange={(e) => { pick(e.target.files[0]); e.target.value = ''; }} />
-            </label>
-            <label className="btn btn-outline btn-block"><IconImage size={18} /> {t('photo.upload')}
-              <input type="file" accept="image/*" hidden onChange={(e) => { pick(e.target.files[0]); e.target.value = ''; }} />
-            </label>
-            {photo.own && <button className="link-muted small" onClick={() => setPhoto({ src: mannequin(), ratio: 1.5, own: false })}>{t('photo.mannequin')}</button>}
-          </div>
-          {photo.own && <button className="btn btn-ai btn-block" onClick={genAi} disabled={busy === 'ai'}><IconSpark size={18} /> {busy === 'ai' ? t('photo.aiGenerating') : t('photo.aiReal')}</button>}
-          {photo.own && !meta?.features?.ai && <p className={`muted small ${aiText ? 'vton-live' : ''}`}>{aiText || t('vton.note')}</p>}
-          <div className={`photo-sliders ${showAuto ? 'is-off' : ''}`}>
-            <label><span>{t('photo.size')}</span><input type="range" min="10" max="100" value={pos.w} onChange={(e) => setPos({ ...pos, w: Number(e.target.value) })} /></label>
-            <label><span>{t('photo.rotate')}</span><input type="range" min="-30" max="30" value={pos.r} onChange={(e) => setPos({ ...pos, r: Number(e.target.value) })} /></label>
-            <button className="link-muted small" onClick={() => setPos(START[GROUP[product.type] || 'top'])}>{t('photo.resetPos')}</button>
-          </div>
-          <div className="photo-products">
-            {all.map((x) => (
-              <button key={x.id} className={`cam-prod ${product.id === x.id ? 'active' : ''}`} onClick={() => switchProduct(x)} aria-label={tr(x.name)}><img src={x.image} alt="" /></button>
-            ))}
-          </div>
-          <ColorSizePicker product={product} color={color} setColor={(c) => { setColor(c); setVariant(null); }} variant={variant} setVariant={setVariant} compact />
-          <div className="row-gap">
-            <button className="btn btn-outline btn-grow" onClick={save} disabled={busy}><IconDownload size={16} /> {busy === true ? '…' : t('m.save')}</button>
-            <button className="btn btn-grow" onClick={buy}><IconBag size={16} /> {t('m.buy')}</button>
-          </div>
-          <p className="muted small">{t('photo.note')}</p>
+          <section className="pp-step">
+            <h3><span>1</span>{t('photo.step1')}</h3>
+            <div className="photo-upload">
+              <label className="btn btn-light btn-block"><IconCamera size={18} /> {t('photo.take')}
+                <input type="file" accept="image/*" capture="user" hidden onChange={(e) => { pick(e.target.files[0]); e.target.value = ''; }} />
+              </label>
+              <label className="btn btn-glass btn-block"><IconImage size={18} /> {t('photo.upload')}
+                <input type="file" accept="image/*" hidden onChange={(e) => { pick(e.target.files[0]); e.target.value = ''; }} />
+              </label>
+            </div>
+            <p className="pp-note">{t('photo.tips')}</p>
+            {photo.own && <button className="link-muted small" onClick={() => { setPhoto({ src: mannequin(), ratio: 1.5, own: false }); setResult(null); }}>{t('photo.mannequin')}</button>}
+          </section>
+          <section className="pp-step">
+            <h3><span>2</span>{t('photo.step2')}</h3>
+            <TryOnCatalog current={product} onPick={choose} />
+            <TryOnProduct product={product} color={color} setColor={(c) => { setColor(c); setVariant(null); }} variant={variant} setVariant={setVariant} onBuy={buy} onAdd={add} />
+          </section>
+          <section className="pp-step">
+            <h3><span>3</span>{t('photo.step3')}</h3>
+            <button className="btn btn-ai btn-block btn-xl" onClick={genAi} disabled={busy === 'ai' || gen.busy || !supported}>
+              <IconSpark size={18} /> {busy === 'ai' || gen.busy ? t('photo.aiGenerating') : t('photo.aiReal')}
+            </button>
+            {!photo.own && <p className="pp-note">{t('photo.needPhoto')}</p>}
+            {!supported && <p className="pp-note">{t('vton.onlyTops')}</p>}
+            {!serverAi && supported && (
+              <>
+                <AiStatus type={product.type} />
+                <p className="pp-note">{t('vton.note')}</p>
+                <button type="button" className="link-muted small" onClick={() => setTokenOpen(true)}>{hfToken.get() ? t('hf.on') : t('hf.more')}</button>
+              </>
+            )}
+            {serverAi && <p className="pp-note">{t('photo.serverAi')}</p>}
+            <button className="btn btn-glass btn-block btn-sm" onClick={savePreview} disabled={!!busy || !photo.own}><IconDownload size={16} /> {t('photo.savePreview')}</button>
+          </section>
         </div>
       </div>
-      {busy === 'ai' && freeAi && <AiProgress image={photo.src} stage={aiStage} />}
-      {result && (
-        <div className="cam-result">
-          <div className="cam-result-inner">
-            <div className="row-between"><span className="tag">{t('photo.mode')}</span><button className="cam-btn" onClick={() => setResult(null)} aria-label={t('common.close')}><IconClose /></button></div>
-            {result.before ? <Compare before={result.before} after={result.image} /> : <img src={result.image} alt="" />}
-            <p className="small">{result.savedToAccount ? t('m.savedAccount') : user ? t('m.savedSession') : t('m.savedGuest')}</p>
-            <div className="row-gap">
-              {user && <Link className="btn btn-light" to="/account/tryons">{t('account.tryons')}</Link>}
-              <button className="btn btn-glass" onClick={buy}><IconBag size={16} /> {t('m.buy')}</button>
-            </div>
-          </div>
-        </div>
-      )}
+      {(gen.busy || busy === 'ai') && <AiProgress image={photo.src} stage={gen.busy ? gen.stage : { stage: 'generating', model: 'FASHN AI', expected: 20 }} onCancel={gen.busy ? gen.cancel : null} />}
+      <AiResult result={result} product={product} onClose={() => setResult(null)} onBuy={buy} />
+      <HfTokenModal open={tokenOpen} onClose={() => setTokenOpen(false)} />
     </div>
   );
 }

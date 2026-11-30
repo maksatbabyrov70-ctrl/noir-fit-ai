@@ -6,7 +6,7 @@ import { liveAvailable, liveKey, startLive, dressLive, LIVE_PRICE_PER_SEC } from
 import { get } from '../lib/api.js';
 import { loadImage, GROUP } from '../lib/tryon-engine.js';
 import { freeTryOn, vtonSupports } from '../lib/vton.js';
-import AiProgress from './AiProgress.jsx';
+import AiProgress, { useVtonError } from './AiProgress.jsx';
 
 /**
  * Живая AI-примерка (Decart Lucy V-TON), как в Anywear: камера → нейросеть → видео,
@@ -116,8 +116,10 @@ export function useLiveAI({ engineRef, facing = 'user' }) {
  */
 export function useAiLook({ engineRef }) {
   const { t, toast, errText } = useApp();
+  const vErr = useVtonError();
   const [look, setLook] = useState(null); // { busy, stage, shot } | { on, image, before, model }
   const token = useRef(0);
+  const abortRef = useRef(null);
 
   const apply = useCallback(async (image, facing, extra = {}) => {
     const eng = engineRef.current;
@@ -151,10 +153,13 @@ export function useAiLook({ engineRef }) {
     let shot;
     try { shot = eng.rawFrame(); } catch { return; }
     eng.clearAiLook();
-    setLook({ busy: true, stage: { stage: 'connect' }, shot });
+    if (abortRef.current) abortRef.current.abort();
+    const ac = new AbortController();
+    abortRef.current = ac;
+    setLook({ busy: true, stage: { stage: 'check' }, shot });
     try {
       const r = await freeTryOn({
-        personSrc: shot, product: garment.product, color: garment.color, custom: garment.custom,
+        personSrc: shot, product: garment.product, color: garment.color, custom: garment.custom, hint: eng.poseHint(), signal: ac.signal,
         onStatus: (st) => { if (token.current === id) setLook((l) => (l && l.busy ? { ...l, stage: st } : l)); },
       });
       if (token.current !== id) return;
@@ -163,17 +168,22 @@ export function useAiLook({ engineRef }) {
       if (token.current !== id) return;
       setLook({ on: true, image: r.image, before: r.before, model: r.model });
     } catch (e) {
-      if (token.current === id) { setLook(null); toast(errText({ code: e.code || 'LOOK_FAILED' }), 'error'); }
+      if (token.current === id) {
+        setLook(null);
+        if (e.code === 'VTON_CANCELLED') toast(t('vton.cancelled'));
+        else toast(/^VTON_/.test(e.code || '') ? vErr(e) : errText({ code: e.code || 'LOOK_FAILED' }), 'error');
+      }
     }
-  }, [engineRef, toast, errText, t]);
+  }, [engineRef, toast, errText, t, vErr]);
 
   const stop = useCallback(() => {
     token.current++;
+    if (abortRef.current) { abortRef.current.abort(); abortRef.current = null; }
     if (engineRef.current) engineRef.current.clearAiLook();
     setLook(null);
   }, [engineRef]);
 
-  useEffect(() => () => { token.current++; }, []);
+  useEffect(() => () => { token.current++; if (abortRef.current) abortRef.current.abort(); }, []);
   return { look, start, apply, stop };
 }
 
@@ -182,7 +192,7 @@ export function AiLookLayer({ look, ai, garment }) {
   const { t } = useApp();
   const l = look.look;
   if (!l) return null;
-  if (l.busy) return <AiProgress image={l.shot} stage={l.stage} note={t('look.wait')} />;
+  if (l.busy) return <AiProgress image={l.shot} stage={l.stage} note={t('look.wait')} onCancel={look.stop} />;
   return (
     <>
       <div className="live-bar look-bar" role="status">

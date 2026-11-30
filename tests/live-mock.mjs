@@ -67,7 +67,7 @@ ok(log.calls[0].blob && log.calls[0].size > 5000 && log.calls[0].enhance === fal
 ok(/^Substitute the current top with the .*hoodie from the reference image/i.test(log.calls[0].prompt), `промпт: «${log.calls[0].prompt}»`);
 await d.waitForTimeout(1900);
 const bar = await d.textContent('.live-bar');
-ok(/AI Live/.test(bar) && /\$0\.\d\d/.test(bar), `статус: ${bar.trim()}`);
+ok(/AI-видео/.test(bar) && /\$0\.\d\d/.test(bar), `статус: ${bar.trim()}`);
 ok(!(await d.locator('.live-dressing').count()), 'плашка «Надеваем…» исчезает после применения');
 ok(!(await d.locator('.tow-ai').count()), 'в живом режиме кнопка AI-фото скрыта');
 await d.screenshot({ path: `${OUT}/01-desk-live.png` });
@@ -138,7 +138,7 @@ await m.screenshot({ path: `${OUT}/03-phone-live.png` });
 const png = await m.evaluate(async () => { const c = document.createElement('canvas'); c.width = 500; c.height = 600; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 500, 600); x.fillStyle = '#b8860b'; x.fillRect(100, 80, 300, 440); return c.toDataURL('image/png').split(',')[1]; });
 await m.setInputFiles('.drop-pill input', { name: 'jacket.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
 await m.waitForFunction(() => window.__decart.calls.length >= 2, null, { timeout: 5000 });
-ok((await m.textContent('.cam-title')).includes('Вещь с картинки'), 'фото из галереи надевается в живом видео');
+ok((await m.textContent('.cam-sheet .cam-line')).includes('Вещь с картинки'), 'фото из галереи надевается в живом видео');
 await m.click('.cam-top .cam-btn[aria-label]:last-child');
 await m.waitForFunction(() => window.__decart.connects >= 2 && window.__decart.disconnected >= 1, null, { timeout: 6000 });
 ok(true, 'переключение камеры в живом режиме переподключает AI');

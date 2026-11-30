@@ -3,7 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "description": "NOIR FIT AI — интернет-магазин одежды с виртуальной AI-примерочной (QR + камера + MediaPipe + FASHN AI)",
-  "engines": { "node": ">=22.13" },
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning server/index.js",
     "build": "node scripts/build.mjs",
@@ -11,7 +13,9 @@
     "dev": "node scripts/build.mjs --watch & node --watch --disable-warning=ExperimentalWarning server/index.js",
     "cert": "node scripts/make-cert.js",
     "reset-db": "node -e \"require('fs').rmSync('data',{recursive:true,force:true})\" && echo База удалена — при запуске создастся заново",
-    "test": "node tests/i18n-check.mjs && node tests/api.test.mjs"
+    "test": "node tests/i18n-check.mjs && node tests/api.test.mjs",
+    "check:ai": "node scripts/check-ai.mjs",
+    "test:ui": "node scripts/build-demo.mjs && node tests/vton-mock.mjs && node tests/halo.mjs && node tests/ai-look.mjs && node tests/live-mock.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.25.0",
