@@ -431,4 +431,5 @@ export default {
   'gemini.sentTo': "Google Gemini is processing the photo (paid, with your key)",
   'gemini.fellBack': "Gemini didn't work ({why}), so a free model made this image.",
   'gemini.retryIn': "Retry in {time}.",
+  'res.catalog': "Gemini took the item from the shop's catalog photo.",
 };

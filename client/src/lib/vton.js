@@ -96,6 +96,27 @@ export async function garmentBlob(product, color) {
   ctx.drawImage(src, (768 - sw * s) / 2, (1024 - sh * s) / 2, sw * s, sh * s);
   return toBlob(c);
 }
+/**
+ * Для Gemini — то фото вещи, которое видит покупатель: официальное (без фона или обычное), иначе фото с витрины
+ * (Gemini берёт с него только вещь, даже если её носит модель). Не загрузилось (сеть, CORS) — рисунок вещи.
+ * kind: 'photo' | 'catalog' | 'drawing' — для честной подписи у результата.
+ */
+async function garmentForGemini(product, color) {
+  const imgs = (color && color.images) || [];
+  if (imgs.some((i) => i.kind === 'cutout' || i.kind === 'upload')) return { blob: await garmentBlob(product, color), kind: 'photo' };
+  const shop = imgs.find((i) => i.kind === 'photo');
+  if (shop) {
+    try {
+      const img = await withTimeout(loadImage(shop.url), 12000, 'IMG');
+      const W = img.naturalWidth, H = img.naturalHeight, k = Math.min(1, 1024 / Math.max(W, H));
+      const c = document.createElement('canvas'); c.width = Math.round(W * k); c.height = Math.round(H * k);
+      const x = c.getContext('2d'); x.fillStyle = '#ffffff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
+      return { blob: await toBlob(c), kind: 'catalog' }; // «грязный» холст (нет CORS) бросит ошибку — тогда рисунок
+    } catch { /* ниже — рисунок */ }
+  }
+  return { blob: await garmentBlob(product, color), kind: 'drawing' };
+}
+
 /** Какое изображение вещи уйдёт в нейросеть: фото товара или рисунок (для честной подписи) */
 export const garmentKind = (color) => ((color && color.images) || []).some((i) => i.kind === 'cutout' || i.kind === 'upload') ? 'photo' : 'drawing';
 
@@ -331,22 +352,21 @@ export async function freeTryOn({ personSrc, product, color, custom = null, hint
   if (!order && !gKey) throw err('VTON_UNSUPPORTED');
   onStatus({ stage: 'check' });
   const kind = custom ? 'custom' : garmentKind(color);
-  const garmentP = custom ? Promise.resolve(custom.blob) : garmentBlob(product, color);
   const tried = [];
   let gErr = null;
   // 1) свой ключ Gemini: платно, без дневного лимита, умеет и обувь с аксессуарами
   if (gKey) {
     try {
-      const [person, garment] = await Promise.all([personFrame(personSrc), garmentP]);
+      const [person, g] = await Promise.all([personFrame(personSrc), custom ? { blob: custom.blob, kind: 'custom' } : garmentForGemini(product, color)]);
       if (signal && signal.aborted) throw err('VTON_CANCELLED');
       const r = await geminiTryOn({
-        key: gKey, person, garment, group: grp, type, drawing: kind === 'drawing',
+        key: gKey, person, garment: g.blob, group: grp, type, drawing: g.kind === 'drawing',
         color: custom ? '' : (color && color.name && color.name.en) || '',
         brand: custom ? '' : (product.brand && product.brand.name) || '',
         name: custom ? '' : (product.name && product.name.en) || '',
         onStatus, signal, timeoutMs: Math.min(timeoutMs, 150000),
       });
-      return { ...r, remote: false, garment: kind };
+      return { ...r, remote: false, garment: g.kind };
     } catch (e) {
       if (e.code === 'VTON_CANCELLED') throw e;
       if (!e.code) e.code = 'GEMINI_FAILED';
@@ -359,7 +379,7 @@ export async function freeTryOn({ personSrc, product, color, custom = null, hint
   }
   // 2) бесплатные нейросети Hugging Face
   const token = hfToken.get();
-  const [person, garment, layer] = await Promise.all([personBlob(personSrc, hint), garmentP, blank()]);
+  const [person, garment, layer] = await Promise.all([personBlob(personSrc, hint), custom ? custom.blob : garmentBlob(product, color), blank()]);
   if (signal && signal.aborted) throw err('VTON_CANCELLED');
   const desc = custom ? 'garment' : `${(product.brand && product.brand.name) || ''} ${TYPE_EN[product.type] || 'garment'}`.trim();
   const input = { person: person.blob, garment, layer, desc, grp };

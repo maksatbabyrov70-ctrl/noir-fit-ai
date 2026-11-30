@@ -105,6 +105,9 @@ await ctx.addInitScript(FAKES);
 await ctx.route(/https:\/\/huggingface\.co\/api\/spaces\/.*\/runtime/, (r) => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ stage: r.request().url().includes('zhengchong') ? 'RUNTIME_ERROR' : 'RUNNING' }) }));
 await ctx.route(/^https:\/\/[a-z0-9-]+\.hf\.space\//, hfSpace);
 await ctx.route(/^https:\/\/generativelanguage\.googleapis\.com\//, google);
+// фото с витрины (Pexels): отдаём картинку с CORS или «нет сети» — тогда сайт возьмёт рисунок вещи
+const shop = { ok: true, hits: 0 };
+await ctx.route(/^https:\/\/images\.pexels\.com\//, (r) => { shop.hits++; return shop.ok ? r.fulfill({ status: 200, contentType: 'image/jpeg', headers: { 'access-control-allow-origin': '*' }, body: RESULT }) : r.abort('failed'); });
 // ключ не должен уходить никуда, кроме Google, и никогда — в адресе запроса
 const leaks = [];
 ctx.on('request', (r) => {
@@ -172,14 +175,24 @@ const imgs = parts.filter((x) => x.inline_data);
 ok(g && g.model === 'gemini-2.5-flash-image' && g.key === KEY && !/key=/i.test(g.query), 'запрос в Gemini: модель Nano Banana, ключ в заголовке, а не в адресе');
 ok(imgs.length === 2 && imgs.every((x) => x.inline_data.mime_type === 'image/jpeg' && x.inline_data.data.length > 1000) && jpegSize(Buffer.from(imgs[0].inline_data.data, 'base64')) === '768x1024', 'в Google ушли два изображения: фото человека 768×1024 и вещь');
 const prompt = parts.map((x) => x.text || '').join(' ');
-ok(/Preserve exactly/.test(prompt) && /Zara Soft Knit Sweater/.test(prompt) && /long-sleeve top/.test(prompt) && /flat illustration/.test(prompt) && g.body.generationConfig.imageConfig.aspectRatio === '3:4' && g.body.generationConfig.responseModalities[0] === 'IMAGE',
-  'задание: сохранить лицо, позу и фон; вещь из карточки (рисунок — честно указано); пропорции 3:4');
+ok(/Preserve exactly/.test(prompt) && /Zara Soft Knit Sweater/.test(prompt) && /long-sleeve top/.test(prompt) && /shows the product/.test(prompt) && !/flat illustration/.test(prompt) && g.body.generationConfig.imageConfig.aspectRatio === '3:4' && g.body.generationConfig.responseModalities[0] === 'IMAGE',
+  'задание: сохранить лицо, позу и фон; вещь — с фото на витрине (как видит покупатель); пропорции 3:4');
 ok(!joins().length, 'бесплатные модели не запускались — Gemini справился');
 ok((await p.textContent('.cam-result .tag')).trim() === 'AI-генерация · Gemini · Nano Banana', 'результат подписан: AI-генерация · Gemini · Nano Banana');
 const im = await p.evaluate(() => { const a = document.querySelector('.cam-result .compare > img'); const b = document.querySelector('.cam-result .compare-before img'); return { src: a.src.slice(0, 22), w: a.naturalWidth, h: a.naturalHeight, bw: b.naturalWidth, bh: b.naturalHeight }; });
 ok(im.src.startsWith('data:image/jpeg') && im.w === 768 && im.h === 1024 && im.bw === 768 && im.bh === 1024, `итоговая картинка (черновая «мысль» пропущена) ${im.w}×${im.h}, «до» в тех же пропорциях`);
+ok(/с фото на витрине/.test(await p.textContent('.cam-result .res-meta')), 'у результата честно: вещь взята с фото на витрине');
 await p.screenshot({ path: `${OUT}/03-result.png` });
 await closeResult();
+// фото с витрины не загрузилось → рисунок вещи (и это указано в задании); другая вещь — её фото ещё не загружалось
+shop.ok = false; setGem('ok');
+await p.locator('.toc-card').nth(1).click();
+await p.waitForTimeout(900);
+await p.click('.pp-step .btn-ai');
+await p.waitForSelector('.cam-result .compare', { timeout: 15000 });
+ok(/flat illustration/.test(gens()[0].body.contents[0].parts.map((x) => x.text || '').join(' ')) && /рисунок вещи/.test(await p.textContent('.cam-result .res-meta')), 'фото с витрины недоступно → рисунок вещи, подписано честно');
+await closeResult();
+shop.ok = true;
 
 console.log('\n▸ Ошибки Gemini');
 setGem('billing'); setLite({});

@@ -431,4 +431,5 @@ export default {
   'gemini.sentTo': "Сүрөттү Google Gemini иштетип жатат (акылуу, сиздин ачкыч менен)",
   'gemini.fellBack': "Gemini иштеген жок ({why}), ошондуктан сүрөттү бекер нейротармак жасады.",
   'gemini.retryIn': "{time} кийин кайталаңыз.",
+  'res.catalog': "Кийимди Gemini дүкөндүн витринасындагы сүрөттөн алды.",
 };

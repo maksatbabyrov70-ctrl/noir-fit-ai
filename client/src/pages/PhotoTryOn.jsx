@@ -57,7 +57,7 @@ export function AiResult({ result, product, onClose, onBuy, children }) {
           <button className="cam-btn" onClick={onClose} aria-label={t('common.close')}><IconClose /></button>
         </div>
         {result.before ? <Compare before={result.before} after={result.image} /> : <img src={result.image} alt="" />}
-        {ai && <p className="small res-meta">{t('res.aiMeta', { s: result.seconds || '—' })}{result.garment === 'drawing' ? ` ${t('res.drawing')}` : result.garment === 'photo' ? ` ${t('res.photo')}` : ''}</p>}
+        {ai && <p className="small res-meta">{t('res.aiMeta', { s: result.seconds || '—' })}{result.garment === 'drawing' ? ` ${t('res.drawing')}` : result.garment === 'photo' ? ` ${t('res.photo')}` : result.garment === 'catalog' ? ` ${t('res.catalog')}` : ''}</p>}
         {ai && result.notice && <p className="small res-notice">{t('gemini.fellBack', { why: t(reasonKey(result.notice.code)) })}</p>}
         {!ai && <p className="small res-meta">{t('res.arMeta')}</p>}
         <p className="small">{result.id || result.savedToAccount ? (result.savedToAccount ? t('m.savedAccount') : user ? t('m.savedSession') : t('m.savedGuest')) : result.remote ? t('res.remote') : t('res.notSaved')}</p>

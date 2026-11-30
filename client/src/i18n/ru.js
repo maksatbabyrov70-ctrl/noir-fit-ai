@@ -431,4 +431,5 @@ export default {
   'gemini.sentTo': "Фото обрабатывает Google Gemini (платно, по вашему ключу)",
   'gemini.fellBack': "Gemini не сработал ({why}), поэтому изображение сделала бесплатная нейросеть.",
   'gemini.retryIn': "Повторите через {time}.",
+  'res.catalog': "Вещь Gemini взял с фото на витрине магазина.",
 };
