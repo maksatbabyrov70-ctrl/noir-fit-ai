@@ -142,7 +142,7 @@ ok(/Подключить Gemini — мощнее, без дневного лим
 await p.click('.pp-gemini');
 await p.waitForSelector('.gemini-settings');
 const modal = await p.textContent('.modal');
-ok(/Google Gemini — мощная AI-примерка/.test(modal) && (await p.locator('.gemini-model').count()) === 3 && /\$0\.04/.test(modal) && /\$0\.13/.test(modal) && /платно/.test(modal), 'окно Gemini: честно про цену, три модели с ценами');
+ok(/Google Gemini — мощная AI-примерка/.test(modal) && (await p.locator('.gemini-model').count()) === 2 && /Nano Banana 2\.1/.test(modal) && /\$0\.05/.test(modal) && /\$0\.2/.test(modal) && /платно/.test(modal) && /от \$10/.test(modal), 'окно Gemini: честно про цену и предоплату от $10, две модели с ценами (Nano Banana 2.1 и Pro)');
 await p.screenshot({ path: `${OUT}/01-key-modal.png` });
 const field = '.gemini-settings input[type=password]';
 const submit = '.gemini-settings button[type=submit]';
@@ -157,9 +157,9 @@ await p.fill(field, KEY);
 await p.click(submit);
 await p.waitForSelector('.gemini-settings', { state: 'detached', timeout: 8000 });
 const t1 = await toastText();
-ok(/Gemini подключён/.test(t1) && (await stored()) === KEY && gem.log.some((x) => x.method === 'GET' && x.model === 'gemini-2.5-flash-image' && x.key === KEY), 'верный ключ проверен и сохранён только в этом браузере');
+ok(/Gemini подключён/.test(t1) && (await stored()) === KEY && gem.log.some((x) => x.method === 'GET' && x.model === 'gemini-nano-banana-2.1' && x.key === KEY), 'верный ключ проверен и сохранён только в этом браузере');
 const s3 = await step3();
-ok(/Gemini подключён — изменить/.test(await p.textContent('.pp-gemini')) && /Gemini: ваш ключ/.test(await p.textContent('.ai-status')) && /Google Gemini \(Nano Banana\)/.test(s3) && /\$0\.04/.test(s3), 'подпись: генерация через Gemini (Nano Banana), около $0.04 за фото');
+ok(/Gemini подключён — изменить/.test(await p.textContent('.pp-gemini')) && /Gemini: ваш ключ/.test(await p.textContent('.ai-status')) && /Google Gemini \(Nano Banana 2\.1\)/.test(s3) && /\$0\.05/.test(s3), 'подпись: генерация через Gemini (Nano Banana 2.1), около $0.05 за фото');
 
 console.log('\n▸ Генерация через Gemini');
 setGem('ok'); setLite({});
@@ -172,13 +172,13 @@ await p.waitForSelector('.cam-result .compare', { timeout: 15000 });
 let g = gens()[0];
 const parts = (g && g.body.contents[0].parts) || [];
 const imgs = parts.filter((x) => x.inline_data);
-ok(g && g.model === 'gemini-2.5-flash-image' && g.key === KEY && !/key=/i.test(g.query), 'запрос в Gemini: модель Nano Banana, ключ в заголовке, а не в адресе');
+ok(g && g.model === 'gemini-nano-banana-2.1' && g.key === KEY && !/key=/i.test(g.query), 'запрос в Gemini: модель Nano Banana 2.1, ключ в заголовке, а не в адресе');
 ok(imgs.length === 2 && imgs.every((x) => x.inline_data.mime_type === 'image/jpeg' && x.inline_data.data.length > 1000) && jpegSize(Buffer.from(imgs[0].inline_data.data, 'base64')) === '768x1024', 'в Google ушли два изображения: фото человека 768×1024 и вещь');
 const prompt = parts.map((x) => x.text || '').join(' ');
 ok(/Preserve exactly/.test(prompt) && /Zara Soft Knit Sweater/.test(prompt) && /long-sleeve top/.test(prompt) && /shows the product/.test(prompt) && !/flat illustration/.test(prompt) && g.body.generationConfig.imageConfig.aspectRatio === '3:4' && g.body.generationConfig.responseModalities[0] === 'IMAGE',
   'задание: сохранить лицо, позу и фон; вещь — с фото на витрине (как видит покупатель); пропорции 3:4');
 ok(!joins().length, 'бесплатные модели не запускались — Gemini справился');
-ok((await p.textContent('.cam-result .tag')).trim() === 'AI-генерация · Gemini · Nano Banana', 'результат подписан: AI-генерация · Gemini · Nano Banana');
+ok((await p.textContent('.cam-result .tag')).trim() === 'AI-генерация · Gemini · Nano Banana 2.1' && !(await p.$('.res-better')), 'результат подписан: AI-генерация · Gemini · Nano Banana 2.1, без подсказки «подключить Gemini»');
 const im = await p.evaluate(() => { const a = document.querySelector('.cam-result .compare > img'); const b = document.querySelector('.cam-result .compare-before img'); return { src: a.src.slice(0, 22), w: a.naturalWidth, h: a.naturalHeight, bw: b.naturalWidth, bh: b.naturalHeight }; });
 ok(im.src.startsWith('data:image/jpeg') && im.w === 768 && im.h === 1024 && im.bw === 768 && im.bh === 1024, `итоговая картинка (черновая «мысль» пропущена) ${im.w}×${im.h}, «до» в тех же пропорциях`);
 ok(/с фото на витрине/.test(await p.textContent('.cam-result .res-meta')), 'у результата честно: вещь взята с фото на витрине');
@@ -199,7 +199,7 @@ setGem('billing'); setLite({});
 await p.click('.pp-step .btn-ai');
 await p.waitForSelector('.cam-result .compare, .ai-error', { timeout: 15000 });
 if (process.env.DEBUG) console.log('DBG', await p.evaluate(() => (document.querySelector('.cam-result') || document.querySelector('.ai-error') || {}).textContent), JSON.stringify(lite.log), JSON.stringify(gens().map((x) => x.model)));
-ok(/IDM-VTON/.test(await p.textContent('.cam-result .tag')) && /Gemini не сработал \(для ключа не включена оплата в Google\)/.test(await p.textContent('.cam-result .res-notice')) && joins().length === 1,
+ok(/IDM-VTON/.test(await p.textContent('.cam-result .tag')) && /Gemini не сработал \(нет денег на счёте или не включена оплата\)/.test(await p.textContent('.cam-result .res-notice')) && joins().length === 1,
   'нет оплаты в Google → результат сделала бесплатная IDM-VTON, причина видна у результата');
 await p.screenshot({ path: `${OUT}/04-fallback.png` });
 await closeResult();
@@ -208,7 +208,7 @@ setGem('billing'); setLite({ 'yisol-idm-vton': 'quota' });
 await p.click('.pp-step .btn-ai');
 await p.waitForSelector('.ai-error', { timeout: 15000 });
 let et = await p.textContent('.ai-error');
-ok(/Gemini — для ключа не включена оплата/.test(et) && /IDM-VTON — дневной лимит/.test(et) && /Включите оплату для проекта ключа/.test(et) && (await p.locator('.ai-error button:has-text("Ключ Gemini")').count()) === 1,
+ok(/Gemini — нет денег на счёте или не включена оплата/.test(et) && /IDM-VTON — дневной лимит/.test(et) && /пополните счёт проекта ключа/.test(et) && (await p.locator('.ai-error button:has-text("Ключ Gemini")').count()) === 1,
   'всё отказало: причина по Gemini и по бесплатной модели, совет включить оплату, кнопка «Ключ Gemini»');
 await p.click('.ai-error .ai-recheck');
 ok(/limit: 0/.test(await p.textContent('.ai-error')), 'технические подробности: ответ Google как есть');
@@ -226,11 +226,11 @@ await p.waitForSelector('.gemini-settings');
 await p.locator('.gemini-model').nth(1).click();
 await p.click(submit);
 await p.waitForSelector('.gemini-settings', { state: 'detached', timeout: 8000 });
-setGem({ 'gemini-3.1-flash-image': '404' }); setLite({});
+setGem({ 'gemini-3-pro-image': '404' }); setLite({});
 await p.click('.pp-step .btn-ai');
 await p.waitForSelector('.cam-result .compare', { timeout: 15000 });
-ok(gens().map((x) => x.model).join(' → ') === 'gemini-3.1-flash-image → gemini-2.5-flash-image' && (await p.textContent('.cam-result .tag')).trim() === 'AI-генерация · Gemini · Nano Banana',
-  'выбрана Nano Banana 2, но она недоступна ключу → автоматически Nano Banana');
+ok(gens().map((x) => x.model).join(' → ') === 'gemini-3-pro-image → gemini-nano-banana-2.1' && (await p.textContent('.cam-result .tag')).trim() === 'AI-генерация · Gemini · Nano Banana 2.1',
+  'выбрана Nano Banana Pro, но она недоступна ключу → автоматически Nano Banana 2.1');
 await closeResult();
 await p.click('.pp-gemini');
 await p.waitForSelector('.gemini-settings');

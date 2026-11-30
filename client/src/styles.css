@@ -1753,3 +1753,6 @@ h1 { font-size: clamp(26px, 2.6vw, 36px); }
 /* линия над нижней строкой подвала — по ширине содержимого, а не до краёв поля */
 .footer-bottom { border-top: 0; background: linear-gradient(var(--line), var(--line)) top center / calc(100% - 2 * clamp(16px, 4vw, 40px)) 1px no-repeat; }
 @media (max-width: 760px) { .footer-bottom { background: none; } }
+/* под результатом бесплатной нейросети: как получить точнее */
+.res-better { margin: 0; color: rgba(255, 255, 255, .78); line-height: 1.45; }
+.res-better-btn { padding: 0; border: 0; background: none; color: #fff; font: inherit; font-weight: 700; text-decoration: underline; text-decoration-color: var(--cobalt); text-decoration-thickness: 2px; text-underline-offset: 3px; cursor: pointer; }

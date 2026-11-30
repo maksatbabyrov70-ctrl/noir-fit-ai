@@ -269,7 +269,7 @@ export function HfTokenModal({ open, onClose }) {
   );
 }
 
-const MODEL_NOTE = { 'gemini-2.5-flash-image': 'gemini.m.flash', 'gemini-3.1-flash-image': 'gemini.m.flash2', 'gemini-3-pro-image': 'gemini.m.pro' };
+const MODEL_NOTE = { 'gemini-nano-banana-2.1': 'gemini.m.nb21', 'gemini-3-pro-image': 'gemini.m.pro', 'gemini-2.5-flash-image': 'gemini.m.flash' };
 
 /**
  * Свой ключ Google Gemini: мощнее бесплатных моделей и без дневного лимита, но платно (≈ $0.04 за фото).
@@ -314,7 +314,7 @@ export function GeminiKeyModal({ open, onClose }) {
           </label>
           <fieldset className="gemini-models">
             <legend className="field-label">{t('gemini.model')}</legend>
-            {GEMINI_MODELS.map((m) => (
+            {GEMINI_MODELS.filter((m) => !m.legacy).map((m) => (
               <label key={m.id} className={`gemini-model${model === m.id ? ' on' : ''}`}>
                 <input type="radio" name="gemini-model" value={m.id} checked={model === m.id} onChange={() => setModel(m.id)} />
                 <span><b>{m.name}</b><small>{t(MODEL_NOTE[m.id])}</small></span>

@@ -2,13 +2,13 @@
 /**
  * Google Gemini («Nano Banana») для AI-примерки на сервере магазина.
  * Ключ хранится ТОЛЬКО на сервере: GEMINI_API_KEY в .env — в браузер он не попадает.
- * Платно: Google берёт за каждое изображение (≈ $0.04 у gemini-2.5-flash-image), дневного лимита GPU нет.
- * Используется, если не подключён FASHN. Модель — GEMINI_MODEL (по умолчанию gemini-2.5-flash-image).
+ * Платно: Google списывает за каждое изображение с предоплаченного счёта (≈ $0.05 у gemini-nano-banana-2.1), дневного лимита GPU нет.
+ * Используется, если не подключён FASHN. Модель — GEMINI_MODEL (по умолчанию gemini-nano-banana-2.1).
  * Тот же запрос, что в браузерной версии (client/src/lib/gemini.js): текст задания + фото человека + вещь.
  */
-const NAMES = { 'gemini-2.5-flash-image': 'Nano Banana', 'gemini-3.1-flash-image': 'Nano Banana 2', 'gemini-3-pro-image': 'Nano Banana Pro' };
+const NAMES = { 'gemini-nano-banana-2.1': 'Nano Banana 2.1', 'gemini-2.5-flash-image': 'Nano Banana', 'gemini-3.1-flash-image': 'Nano Banana 2', 'gemini-3-pro-image': 'Nano Banana Pro' };
 const api = () => (process.env.GEMINI_API_URL || 'https://generativelanguage.googleapis.com/v1beta/models/').replace(/\/*$/, '/');
-const model = () => process.env.GEMINI_MODEL || 'gemini-2.5-flash-image';
+const model = () => process.env.GEMINI_MODEL || 'gemini-nano-banana-2.1';
 const isConfigured = () => !!process.env.GEMINI_API_KEY;
 const label = () => `Gemini · ${NAMES[model()] || model()}`;
 
@@ -112,7 +112,8 @@ async function tryOn({ personImage, garmentImage, garmentType, color, brand, nam
     const all = `${er.status || ''} ${er.message || ''} ${JSON.stringify(er.details || '')}`;
     const details = { http: res.status, provider: er.status || null, message: String(er.message || '').slice(0, 300) };
     // у бесплатного уровня Gemini API на картинки лимит 0: значит, для ключа не включена оплата
-    if ((res.status === 429 && /free_tier|FreeTier|limit: 0\b/i.test(all)) || /BILLING_DISABLED|enable billing/i.test(all)) throw fail(502, 'AI_BILLING', er.message, details);
+    // 402 — на предоплаченном счёте проекта кончились деньги
+    if (res.status === 402 || (res.status === 429 && /free_tier|FreeTier|limit: 0\b/i.test(all)) || /BILLING_DISABLED|enable billing|prepay/i.test(all)) throw fail(502, 'AI_BILLING', er.message, details);
     throw fail(502, 'AI_PROVIDER_ERROR', er.message || `Gemini HTTP ${res.status}`, details);
   }
   const cand = (data.candidates || [])[0];

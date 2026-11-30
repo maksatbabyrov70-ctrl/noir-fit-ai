@@ -1,7 +1,7 @@
 /**
  * AI-примерка через Google Gemini («Nano Banana»): нейросеть Google заново рисует человека в выбранной вещи.
- * Мощнее бесплатных моделей Hugging Face и без дневного лимита GPU, но платно: Google берёт за каждое
- * изображение (≈ $0.04 у Nano Banana, тарифы — ai.google.dev/gemini-api/docs/pricing).
+ * Мощнее бесплатных моделей Hugging Face и без дневного лимита GPU, но платно: Google списывает за каждое
+ * изображение с предоплаченного счёта проекта (≈ $0.05 у Nano Banana 2.1, тарифы — ai.google.dev/gemini-api/docs/pricing).
  *
  * Ключ Gemini API вводит сам пользователь: он хранится только в этом браузере (localStorage)
  * и уходит только в Google — в заголовке x-goog-api-key, не в адресе. В коде сайта ключей нет.
@@ -16,11 +16,15 @@ const API = 'https://generativelanguage.googleapis.com/v1beta/models/';
 const KEY = 'noir_gemini_key';
 const MODEL = 'noir_gemini_model';
 
-/** Модели Nano Banana и цена Google за одно изображение около 1K (стандартный тариф) */
+/**
+ * Модели Nano Banana и примерная цена одной примерки 1K (картинка-результат + два входных фото + «размышления»,
+ * стандартный тариф). Nano Banana 2.1 (октябрь 2026) — новее и дешевле Nano Banana 2, качество лучше.
+ * legacy — в окне выбора не показывается, но остаётся запасной, если новую модель ключ не видит.
+ */
 export const GEMINI_MODELS = [
-  { id: 'gemini-2.5-flash-image', name: 'Nano Banana', price: '0.04', expect: 14 },
-  { id: 'gemini-3.1-flash-image', name: 'Nano Banana 2', price: '0.07', expect: 16 },
-  { id: 'gemini-3-pro-image', name: 'Nano Banana Pro', price: '0.13', expect: 35 },
+  { id: 'gemini-nano-banana-2.1', name: 'Nano Banana 2.1', price: '0.05', expect: 18 },
+  { id: 'gemini-3-pro-image', name: 'Nano Banana Pro', price: '0.2', expect: 35 },
+  { id: 'gemini-2.5-flash-image', name: 'Nano Banana', price: '0.04', expect: 14, legacy: true },
 ];
 export const geminiModel = (id) => GEMINI_MODELS.find((m) => m.id === id) || GEMINI_MODELS[0];
 
@@ -82,6 +86,8 @@ export function geminiError(res) {
     return err('GEMINI_RATE', { detail, quota: { retryIn: m ? `${Math.ceil(Number(m[1]))} с` : null } });
   }
   if (/BILLING_DISABLED|billing (?:is )?(?:not|disabled)|enable billing|prepay|credits? (?:are )?(?:depleted|exhausted)/i.test(all)) return err('GEMINI_BILLING', { detail });
+  // 402 — на предоплаченном счёте проекта кончились деньги (все ключи проекта перестают работать)
+  if (res.status === 402) return err('GEMINI_BILLING', { detail });
   if (res.status === 401 || res.status === 403) return err('GEMINI_KEY', { detail });
   if (res.status === 404) return err('GEMINI_MODEL', { detail });
   if (res.status >= 500) return err('VTON_DOWN', { detail });

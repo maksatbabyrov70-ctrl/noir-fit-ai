@@ -4,6 +4,7 @@ import { Link, navigate } from '../lib/router.jsx';
 import { post, fileToDataUrl } from '../lib/api.js';
 import { media } from '../lib/format.js';
 import { vtonSupports, hfToken } from '../lib/vton.js';
+import { geminiKey, geminiModel } from '../lib/gemini.js';
 import AiProgress, { Compare, useAiGenerate, AiStatus, HfTokenModal, useVtonError, AiError, GeminiKeyModal, useGeminiOn, geminiNote, reasonKey } from '../components/AiProgress.jsx';
 import { TryOnCatalog, TryOnProduct, ModeSwitch } from '../components/TryOnCatalog.jsx';
 import { GROUP, loadImage, garmentSource, garmentPreview, fitOnPhoto, garmentForAi } from '../lib/tryon-engine.js';
@@ -47,8 +48,12 @@ async function shareImage(dataUrl, title) {
 /** Результат AI: до/после, какая модель, скачать, поделиться, купить */
 export function AiResult({ result, product, onClose, onBuy, children }) {
   const { t, user } = useApp();
+  const gOn = useGeminiOn();
+  const [gemOpen, setGemOpen] = useState(false);
   if (!result) return null;
   const ai = result.kind === 'ai';
+  // сделала бесплатная нейросеть, а Gemini не подключён — подсказываем, как получить точнее
+  const better = ai && !gOn && !result.notice && !/Gemini|FASHN/i.test(result.model || '');
   return (
     <div className="cam-result" role="dialog" aria-label={ai ? t('tryon.kindAi') : t('tryon.kindAr')}>
       <div className="cam-result-inner">
@@ -59,6 +64,12 @@ export function AiResult({ result, product, onClose, onBuy, children }) {
         {result.before ? <Compare before={result.before} after={result.image} /> : <img src={result.image} alt="" />}
         {ai && <p className="small res-meta">{t('res.aiMeta', { s: result.seconds || '—' })}{result.garment === 'drawing' ? ` ${t('res.drawing')}` : result.garment === 'photo' ? ` ${t('res.photo')}` : result.garment === 'catalog' ? ` ${t('res.catalog')}` : ''}</p>}
         {ai && result.notice && <p className="small res-notice">{t('gemini.fellBack', { why: t(reasonKey(result.notice.code)) })}</p>}
+        {better && (
+          <p className="small res-better">
+            {t('res.better', { p: geminiModel(geminiKey.model()).price })}{' '}
+            <button type="button" className="res-better-btn" onClick={() => setGemOpen(true)}>{t('gemini.connectShort')}</button>
+          </p>
+        )}
         {!ai && <p className="small res-meta">{t('res.arMeta')}</p>}
         <p className="small">{result.id || result.savedToAccount ? (result.savedToAccount ? t('m.savedAccount') : user ? t('m.savedSession') : t('m.savedGuest')) : result.remote ? t('res.remote') : t('res.notSaved')}</p>
         <div className="row-gap">
@@ -69,6 +80,7 @@ export function AiResult({ result, product, onClose, onBuy, children }) {
         </div>
         {children}
       </div>
+      <GeminiKeyModal open={gemOpen} onClose={() => setGemOpen(false)} />
     </div>
   );
 }
