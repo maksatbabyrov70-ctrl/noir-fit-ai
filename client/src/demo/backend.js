@@ -7,6 +7,10 @@ import seed from '../../../server/seed-data.js';
 import garments from '../../../server/lib/garments.js';
 import qr from '../../../server/lib/qr.js';
 
+/** Доставка — как на сервере (server/services.js): 250 сом, бесплатно от 5 000 сом */
+const DELIVERY_PRICE = 250;
+const FREE_DELIVERY_FROM = 5000;
+
 const KEY = 'noir_demo_db_v4_c' + seed.CATALOG_VERSION + '_' + ((typeof window !== 'undefined' && window.__NOIR_PHOTOS_SIG) || '0'); // новый каталог — новая база
 const now = () => new Date().toISOString().replace('T', ' ').slice(0, 19);
 const slugify = (s) => String(s).toLowerCase().replace(/'/g, '').replace(/&/g, '-and-').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -148,15 +152,15 @@ function validPromo(code) {
   return p;
 }
 function totals(subtotal, promo) {
-  let discount = 0, delivery = subtotal > 0 ? 250 : 0, promoError = null;
+  let discount = 0, delivery = subtotal > 0 ? DELIVERY_PRICE : 0, promoError = null;
   if (promo) {
     if (subtotal < promo.min_total) promoError = 'PROMO_MIN_TOTAL';
     else if (promo.kind === 'percent') discount = Math.round((subtotal * promo.value) / 100);
     else if (promo.kind === 'fixed') discount = Math.min(promo.value, subtotal);
   }
   const after = subtotal - discount;
-  if (after >= 5000 || (promo && !promoError && promo.kind === 'shipping') || subtotal === 0) delivery = 0;
-  return { subtotal, discount, delivery, total: after + delivery, promoError, freeDeliveryFrom: 5000 };
+  if (after >= FREE_DELIVERY_FROM || (promo && !promoError && promo.kind === 'shipping') || subtotal === 0) delivery = 0;
+  return { subtotal, discount, delivery, total: after + delivery, promoError, freeDeliveryFrom: FREE_DELIVERY_FROM };
 }
 function cartView() {
   const items = [];
@@ -214,6 +218,7 @@ on('GET', '/api/meta', () => {
     colors: Object.values(colorMap), sizes: [...new Set(all.flatMap((p) => p.sizes))].sort((a, b) => rank(a) - rank(b)),
     priceRange: { min: Math.min(...prices, 0), max: Math.max(...prices, 0) },
     features: { ai: false, onlinePayment: false, paymentProvider: null, demo: true }, publicUrl: base(),
+    delivery: { price: DELIVERY_PRICE, freeFrom: FREE_DELIVERY_FROM },
   };
 });
 on('GET', '/api/products', (q) => search(catalog(), q));

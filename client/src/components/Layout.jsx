@@ -17,8 +17,21 @@ export function LangSwitch({ compact }) {
   );
 }
 
+/** true, если окно шире телефона: подвал на компьютере раскрыт, на телефоне — аккордеон */
+export function useWide(query = '(min-width: 761px)') {
+  const [wide, setWide] = useState(() => (typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(query).matches : true));
+  useEffect(() => {
+    if (!window.matchMedia) return undefined;
+    const mq = window.matchMedia(query);
+    const on = () => setWide(mq.matches);
+    on(); mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, [query]);
+  return wide;
+}
+
 export function Header() {
-  const { t, cart, user, setCartOpen, favIds } = useApp();
+  const { t, cart, user, setCartOpen, favIds, meta, fmt } = useApp();
   const { path } = useLocation();
   const [menu, setMenu] = useState(false);
   const [search, setSearch] = useState(false);
@@ -37,11 +50,20 @@ export function Header() {
     ['/brands', t('nav.brands')],
     ['/catalog', t('nav.catalog')],
   ];
+  // условия — те же, что считает корзина на сервере: бесплатная доставка и промокод из базы
+  const freeFrom = meta?.delivery?.freeFrom || cart.freeDeliveryFrom || 5000;
   return (
     <>
       <header className={`header ${dark ? 'header-dark' : ''} ${scrolled ? 'scrolled' : ''}`}>
+        <p className="promo-bar">
+          <span>{t('bar.freeShip', { sum: fmt(freeFrom) })}</span>
+          <span className="promo-more">{t('bar.code', { code: 'NOIR10' })}</span>
+        </p>
         <div className="header-inner">
-          <button className="icon-btn only-mobile" onClick={() => setMenu(true)} aria-label={t('nav.menu')}><IconMenu /></button>
+          <div className="header-left">
+            <button className="icon-btn" onClick={() => setMenu(true)} aria-label={t('nav.menu')}><IconMenu /></button>
+            <button className="icon-btn" onClick={() => setSearch(true)} aria-label={t('nav.search')}><IconSearch /></button>
+          </div>
           <Link to="/" className="logo" aria-label="NOIR FIT AI">NOIR<span>FIT</span><em>AI</em></Link>
           <nav className="main-nav only-desktop">
             {nav.map(([to, label]) => <Link key={to} to={to}>{label}</Link>)}
@@ -49,7 +71,7 @@ export function Header() {
           </nav>
           <div className="header-actions">
             <LangSwitch compact />
-            <button className="icon-btn" onClick={() => setSearch(true)} aria-label={t('nav.search')}><IconSearch /></button>
+            <button className="icon-btn only-desktop" onClick={() => setSearch(true)} aria-label={t('nav.search')}><IconSearch /></button>
             <Link to={user ? '/account/favorites' : '/login'} className="icon-btn only-desktop" aria-label={t('nav.favorites')}>
               <IconHeart />{favIds.size > 0 && <span className="badge">{favIds.size}</span>}
             </Link>
@@ -182,37 +204,47 @@ function CartDrawer() {
     </div>, document.body);
 }
 
+function FooterCol({ title, wide, children }) {
+  // на компьютере колонка всегда раскрыта, на телефоне раскрывается по нажатию
+  return (
+    <details className="f-col" open={wide || undefined}>
+      <summary onClick={(e) => { if (wide) e.preventDefault(); }}>{title}</summary>
+      <div className="f-links">{children}</div>
+    </details>
+  );
+}
+
 export function Footer() {
-  const { t, meta, tr } = useApp();
+  const { t, meta, tr, user } = useApp();
+  const wide = useWide();
   return (
     <footer className="footer">
       <div className="container footer-grid">
-        <div>
+        <div className="f-brand">
           <div className="logo logo-lg">NOIR<span>FIT</span><em>AI</em></div>
           <p className="muted">{t('footer.tagline')}</p>
           <LangSwitch />
         </div>
-        <div>
-          <h4>{t('footer.shop')}</h4>
+        <FooterCol title={t('footer.shop')} wide={wide}>
           <Link to="/catalog?gender=women">{t('nav.women')}</Link>
           <Link to="/catalog?gender=men">{t('nav.men')}</Link>
           <Link to="/catalog?new=1">{t('nav.new')}</Link>
           <Link to="/catalog?sale=1">{t('catalog.sale')}</Link>
-        </div>
-        <div>
-          <h4>{t('catalog.categories')}</h4>
-          {meta && meta.categories.slice(0, 6).map((c) => <Link key={c.slug} to={`/catalog?category=${c.slug}`}>{tr(c.name)}</Link>)}
-        </div>
-        <div>
-          <h4>{t('footer.service')}</h4>
-          <Link to="/tryon">{t('nav.tryon')}</Link>
           <Link to="/brands">{t('nav.brands')}</Link>
-          <Link to="/account">{t('nav.account')}</Link>
+        </FooterCol>
+        <FooterCol title={t('catalog.categories')} wide={wide}>
+          {meta && meta.categories.map((c) => <Link key={c.slug} to={`/catalog?category=${c.slug}`}>{tr(c.name)}</Link>)}
+        </FooterCol>
+        <FooterCol title={t('footer.service')} wide={wide}>
+          <Link to="/tryon">{t('nav.tryon')}</Link>
+          <Link to={user ? '/account' : '/login'}>{t('nav.account')}</Link>
+          <Link to={user ? '/account/orders' : '/login'}>{t('account.orders')}</Link>
           <Link to="/cart">{t('nav.cart')}</Link>
-        </div>
+        </FooterCol>
       </div>
       <div className="container footer-bottom">
         <span>© {new Date().getFullYear()} NOIR FIT AI</span>
+        <span>{t('footer.pay')}</span>
         <span className="muted">{t('footer.disclaimer')}</span>
       </div>
     </footer>

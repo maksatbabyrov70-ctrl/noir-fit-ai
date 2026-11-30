@@ -438,4 +438,13 @@ export default {
   'home.sLangs': "тил: орусча, кыргызча, англисче",
   'catalog.moreColors': "+ дагы түстөр",
   'catalog.allCats': "Баары",
+  'bar.freeShip': "{sum} баштап акысыз жеткирүү",
+  'bar.code': "{code} промокоду менен −10%",
+  'product.details': "Толук маалымат",
+  'product.shipping': "Жеткирүү жана төлөм",
+  'product.shippingText': "Кыргызстан боюнча 1–3 күндө жеткирүү — {price}, {sum} баштап акысыз.",
+  'product.payText': "Алганда төлөйсүз: накталай же курьерге карта менен.",
+  'product.payOnline': "Онлайн карта менен да төлөсө болот.",
+  'product.off': "{n}% арзандатуу",
+  'footer.pay': "Алганда төлөм — накталай же курьерге карта менен",
 };

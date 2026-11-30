@@ -136,7 +136,7 @@ export default function Catalog() {
     <div className="container page catalog">
       <Breadcrumbs items={[{ to: '/', label: t('nav.home') }, { label: title }]} />
       <div className="catalog-head">
-        <h1>{title}</h1>
+        <h1>{title}{data && <span className="h-count"> ({data.total})</span>}</h1>
         <form className="catalog-search" onSubmit={(e) => { e.preventDefault(); setQuery({ q: q.trim() || undefined }); }}>
           <IconSearch size={18} />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('search.placeholder')} aria-label={t('nav.search')} />

@@ -438,4 +438,13 @@ export default {
   'home.sLangs': "языка: русский, кыргызский, английский",
   'catalog.moreColors': "+ ещё цвета",
   'catalog.allCats': "Все",
+  'bar.freeShip': "Бесплатная доставка от {sum}",
+  'bar.code': "−10% по промокоду {code}",
+  'product.details': "Детали",
+  'product.shipping': "Доставка и оплата",
+  'product.shippingText': "Доставка по Кыргызстану за 1–3 дня — {price}, от {sum} бесплатно.",
+  'product.payText': "Оплата при получении: наличными или картой курьеру.",
+  'product.payOnline': "Можно оплатить и онлайн картой.",
+  'product.off': "Скидка {n}%",
+  'footer.pay': "Оплата при получении — наличными или картой курьеру",
 };

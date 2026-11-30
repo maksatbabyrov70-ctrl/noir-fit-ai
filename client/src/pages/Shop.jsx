@@ -59,7 +59,7 @@ export function CartPage() {
   return (
     <div className="container page">
       <Breadcrumbs items={[{ to: '/', label: t('nav.home') }, { label: t('cart.title') }]} />
-      <h1>{t('cart.title')}</h1>
+      <h1>{t('cart.title')}{cart.count > 0 && <span className="h-count"> ({cart.count})</span>}</h1>
       {cart.items.length === 0 ? (
         <Empty title={t('cart.empty')} text={t('cart.emptyText')} action={<Link to="/catalog" className="btn">{t('home.toCatalog')}</Link>} />
       ) : (

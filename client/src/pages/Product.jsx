@@ -3,7 +3,7 @@ import { useApp } from '../lib/store.jsx';
 import { Link, navigate, useLocation } from '../lib/router.jsx';
 import { get } from '../lib/api.js';
 import { ProductGrid } from '../components/ProductCard.jsx';
-import { Spinner, Empty, Price, ColorDot, Breadcrumbs, QtyStepper, Modal } from '../components/Ui.jsx';
+import { Spinner, Empty, Price, ColorDot, Breadcrumbs, Modal } from '../components/Ui.jsx';
 import { QrModal } from '../components/QrModal.jsx';
 import TryOnWidget from '../components/TryOnWidget.jsx';
 import { startTryOnHere, isPhoneScreen } from '../lib/tryon-start.js';
@@ -70,14 +70,13 @@ export function PhotoCredit({ image }) {
 }
 
 export default function Product({ params }) {
-  const { t, tr, addToCart, favIds, toggleFav, toast, errText } = useApp();
+  const { t, tr, addToCart, favIds, toggleFav, toast, errText, meta, fmt } = useApp();
   const { query } = useLocation();
   const st = useProduct(params.slug);
   const p = st.product;
   const [color, setColorState] = useState(null);
   const [variant, setVariant] = useState(null);
   const [img, setImg] = useState(0);
-  const [qty, setQty] = useState(1);
   const [qr, setQr] = useState(false);
   const [tow, setTow] = useState(false);
   const [staticQr, setStaticQr] = useState(null);
@@ -85,7 +84,7 @@ export default function Product({ params }) {
   useEffect(() => {
     if (!p) return;
     const c = p.colors.find((x) => x.code === query.color) || p.colors[0];
-    setColorState(c); setVariant(null); setImg(0); setQty(1);
+    setColorState(c); setVariant(null); setImg(0);
     if (query.tryon === '1') setTow(true);
   }, [p]);
 
@@ -100,10 +99,12 @@ export default function Product({ params }) {
   };
   const add = async () => {
     if (!variant) { toast(t('product.selectSizeFirst'), 'error'); return; }
-    await addToCart(variant.id, qty);
+    await addToCart(variant.id, 1);
   };
   const fav = favIds.has(p.id);
   const images = color.images;
+  const off = p.oldPrice && p.oldPrice > p.price ? Math.round((1 - p.price / p.oldPrice) * 100) : 0;
+  const delivery = meta?.delivery || { price: 250, freeFrom: 5000 };
   const showStaticQr = async () => {
     try { setStaticQr(await get(`/api/qr/product/${p.slug}?format=json`)); } catch { /* ignore */ }
   };
@@ -118,40 +119,53 @@ export default function Product({ params }) {
             {p.isNew && <span className="tag">{t('product.new')}</span>}
             <button className="tryon-badge" onClick={() => setTow(true)}><IconSpark size={12} /> Try-On</button>
           </div>
-          <div className="gallery-thumbs">
-            {images.map((im, i) => (
-              <button key={im.id} className={i === img ? 'active' : ''} onClick={() => setImg(i)} aria-label={`${i + 1}`}><img src={im.url} alt="" /></button>
-            ))}
-          </div>
+          {images.length > 1 && (
+            <div className="gallery-thumbs">
+              {images.map((im, i) => (
+                <button key={im.id} className={i === img ? 'active' : ''} onClick={() => setImg(i)} aria-label={`${i + 1}`}><img src={im.url} alt="" /></button>
+              ))}
+            </div>
+          )}
           <PhotoCredit image={images[img]} />
         </div>
         <div className="pinfo">
           <Link to={`/brands/${p.brand.slug}`} className="pinfo-brand">{p.brand.name}</Link>
           <h1>{tr(p.name)}</h1>
-          <Price price={p.price} oldPrice={p.oldPrice} className="price-lg" />
+          <div className="pinfo-price">
+            <Price price={p.price} oldPrice={p.oldPrice} className="price-lg" />
+            {off > 0 && <span className="pinfo-off" title={t('product.off', { n: off })}>−{off}%</span>}
+          </div>
           <ColorSizePicker product={p} color={color} setColor={setColor} variant={variant} setVariant={setVariant} />
           <div className="buy-row">
-            <QtyStepper value={qty} onChange={setQty} max={Math.max(1, Math.min(20, variant?.stock || 20))} />
             <button className="btn btn-grow" onClick={add} disabled={!p.stock}><IconBag size={18} /> {p.stock ? t('product.addToCart') : t('product.outOfStock')}</button>
             <button className={`icon-btn bordered ${fav ? 'on' : ''}`} onClick={() => toggleFav(p.id)} aria-label={t('nav.favorites')} aria-pressed={fav}>{fav ? <IconHeartFill /> : <IconHeart />}</button>
           </div>
           <button className="btn btn-ai btn-block" onClick={() => (isPhoneScreen() ? startTryOnHere(p.id, color.id).catch((e) => toast(errText(e), 'error')) : setTow(true))}><IconSpark size={18} /> {t('product.tryAi')}</button>
           <button className="btn btn-outline btn-block btn-sm" onClick={() => setQr(true)}><IconQr size={16} /> {t('tow.phone')}</button>
-          <div className="pinfo-perks">
-            <span><IconTruck size={18} /> {t('product.delivery')}</span>
-            <span><IconShield size={18} /> {t('product.original')}</span>
-          </div>
-          <div className="pinfo-desc">
-            <h4>{t('product.description')}</h4>
-            <p>{tr(p.description)}</p>
-            <dl>
-              <dt>{t('product.brand')}</dt><dd><Link to={`/brands/${p.brand.slug}`}>{p.brand.name}</Link></dd>
-              <dt>{t('product.category')}</dt><dd>{tr(p.category.name)}</dd>
-              <dt>{t('catalog.gender')}</dt><dd>{t(`gender.${p.gender}`)}</dd>
-              <dt>{t('product.sizes')}</dt><dd>{p.sizes.join(', ')}</dd>
-              {variant && <><dt>SKU</dt><dd>{variant.sku}</dd></>}
-            </dl>
-            <button className="link-muted small" onClick={showStaticQr}><IconQr size={14} /> {t('product.staticQr')}</button>
+          <ul className="pinfo-perks">
+            <li><IconTruck size={18} /> {t('bar.freeShip', { sum: fmt(delivery.freeFrom) })}</li>
+            <li><IconShield size={18} /> {t('product.original')}</li>
+          </ul>
+          <div className="acc">
+            <details open>
+              <summary>{t('product.description')}</summary>
+              <p>{tr(p.description)}</p>
+            </details>
+            <details>
+              <summary>{t('product.details')}</summary>
+              <dl>
+                <dt>{t('product.brand')}</dt><dd><Link to={`/brands/${p.brand.slug}`}>{p.brand.name}</Link></dd>
+                <dt>{t('product.category')}</dt><dd>{tr(p.category.name)}</dd>
+                <dt>{t('catalog.gender')}</dt><dd>{t(`gender.${p.gender}`)}</dd>
+                <dt>{t('product.sizes')}</dt><dd>{p.sizes.join(', ')}</dd>
+                {variant && <><dt>SKU</dt><dd>{variant.sku}</dd></>}
+              </dl>
+              <button className="link-muted small" onClick={showStaticQr}><IconQr size={14} /> {t('product.staticQr')}</button>
+            </details>
+            <details>
+              <summary>{t('product.shipping')}</summary>
+              <p>{t('product.shippingText', { price: fmt(delivery.price), sum: fmt(delivery.freeFrom) })} {t('product.payText')}{meta?.features?.onlinePayment ? ` ${t('product.payOnline')}` : ''}</p>
+            </details>
           </div>
         </div>
       </div>

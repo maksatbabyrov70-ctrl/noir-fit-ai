@@ -26,6 +26,7 @@ module.exports = (r) => {
       brands, categories, colors: Object.values(colorMap), sizes,
       priceRange: { min: Math.min(...prices, 0), max: Math.max(...prices, 0) },
       features: { ai: fashn.isConfigured() || gemini.isConfigured(), aiProvider: fashn.isConfigured() ? 'FASHN AI' : gemini.isConfigured() ? 'Google Gemini' : null, live: require('../lib/decart').isConfigured(), onlinePayment: payments.isOnlineAvailable(), paymentProvider: payments.providerName() },
+      delivery: { price: S.DELIVERY_PRICE, freeFrom: S.FREE_DELIVERY_FROM },
       publicUrl: publicBaseUrl(ctx.req),
     };
   });

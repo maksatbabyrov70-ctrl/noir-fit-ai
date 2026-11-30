@@ -197,4 +197,4 @@ function addToCart(cartId, variantId, qty = 1) {
   db.prepare("UPDATE carts SET updated_at=datetime('now') WHERE id=?").run(cartId);
 }
 
-module.exports = { P, loadCatalog, searchProducts, getProduct, listCard, ensureCart, attachCartToUser, cartView, addToCart, computeTotals, validPromo };
+module.exports = { FREE_DELIVERY_FROM, DELIVERY_PRICE, P, loadCatalog, searchProducts, getProduct, listCard, ensureCart, attachCartToUser, cartView, addToCart, computeTotals, validPromo };

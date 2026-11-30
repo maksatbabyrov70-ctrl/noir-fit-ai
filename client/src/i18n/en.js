@@ -438,4 +438,13 @@ export default {
   'home.sLangs': "languages: Russian, Kyrgyz, English",
   'catalog.moreColors': "+ more colours",
   'catalog.allCats': "All",
+  'bar.freeShip': "Free delivery on orders from {sum}",
+  'bar.code': "10% off with code {code}",
+  'product.details': "Details",
+  'product.shipping': "Delivery & payment",
+  'product.shippingText': "Delivery across Kyrgyzstan in 1–3 days for {price}, free from {sum}.",
+  'product.payText': "Pay on delivery: cash or card to the courier.",
+  'product.payOnline': "Online card payment is also available.",
+  'product.off': "{n}% off",
+  'footer.pay': "Pay on delivery — cash or card to the courier",
 };
