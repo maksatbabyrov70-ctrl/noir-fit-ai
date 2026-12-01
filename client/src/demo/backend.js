@@ -44,6 +44,7 @@ const base = () => { try { return window.location.href.split('#')[0]; } catch { 
 /* ---------- база ---------- */
 let db;
 function save() { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { /* хранилище недоступно — работаем в памяти */ } }
+const DEMO_ACCOUNTS = { customer: ['demo@noirfit.kg', 'demo12345'], admin: ['admin@noirfit.kg', 'NoirAdmin2026'] };
 function fresh() {
   const d = { seq: 1, users: [], brands: [], categories: [], products: [], images: [], favorites: [], addresses: [], cart: { items: [], promo: null, userId: null }, promos: [], orders: [], sessions: [], results: [], userId: null };
   const id = () => d.seq++;
@@ -71,8 +72,8 @@ function fresh() {
     d.products.push(prod);
   });
   seed.PROMOS.forEach((p) => d.promos.push({ code: p.code, kind: p.kind, value: p.value, min_total: p.min_total, active: 1, expires_at: null, uses: 0, max_uses: null }));
-  d.users.push({ id: id(), email: 'admin@noirfit.kg', pass: hash('NoirAdmin2026'), name: 'Administrator', phone: '', role: 'admin', lang: 'ru', created_at: now() });
-  d.users.push({ id: id(), email: 'demo@noirfit.kg', pass: hash('demo12345'), name: 'Demo Customer', phone: '+996 700 000 000', role: 'customer', lang: 'ru', created_at: now() });
+  d.users.push({ id: id(), email: DEMO_ACCOUNTS.admin[0], pass: hash(DEMO_ACCOUNTS.admin[1]), name: 'Administrator', phone: '', role: 'admin', lang: 'ru', created_at: now() });
+  d.users.push({ id: id(), email: DEMO_ACCOUNTS.customer[0], pass: hash(DEMO_ACCOUNTS.customer[1]), name: 'Demo Customer', phone: '+996 700 000 000', role: 'customer', lang: 'ru', created_at: now() });
   return d;
 }
 function load() {
@@ -646,6 +647,8 @@ on('DELETE', '/api/admin/promos/:code', (q, b, p) => { needAdmin(); db.promos = 
 export function installDemo() {
   load();
   window.__NOIR_DEMO = true;
+  // учебные аккаунты демо-версии: данные живут только в этом браузере, поэтому вход в них — в один клик
+  window.__NOIR_DEMO_ACCOUNTS = DEMO_ACCOUNTS;
   window.__NOIR_MEDIA = mediaUrl;
   window.__NOIR_DEMO_RESET = () => { db = fresh(); save(); mediaCache.clear(); };
   window.__NOIR_DEMO_API = async (path, method, body) => {

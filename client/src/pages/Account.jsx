@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useApp } from '../lib/store.jsx';
 import { Link, navigate, useLocation } from '../lib/router.jsx';
 import { get, post, put, del } from '../lib/api.js';
@@ -16,8 +16,17 @@ export function AuthPage({ mode }) {
   const [errors, setErrors] = useState({});
   const [err, setErr] = useState(null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { if (user) navigate(next, { replace: true }); }, [user]);
+  const go = useRef(null); // куда вести после входа в один клик (администратора — сразу в админ-панель)
+  useEffect(() => { if (user) navigate(go.current || next, { replace: true }); }, [user]);
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
+  // демо-версия (без сервера): учебные аккаунты открываются в один клик
+  const demoAcc = (typeof window !== 'undefined' && window.__NOIR_DEMO_ACCOUNTS) || null;
+  const quick = async (who) => {
+    setErr(null); setErrors({}); setBusy(true);
+    go.current = who === 'admin' && !query.next ? '/admin' : null;
+    try { await login(demoAcc[who][0], demoAcc[who][1]); }
+    catch (e2) { go.current = null; setErr(errText(e2)); } finally { setBusy(false); }
+  };
   const submit = async (e) => {
     e.preventDefault(); setErr(null); setErrors({}); setBusy(true);
     try {
@@ -40,7 +49,15 @@ export function AuthPage({ mode }) {
         <p className="center muted">
           {mode === 'login' ? <>{t('auth.noAccount')} <Link to={`/register${query.next ? `?next=${encodeURIComponent(next)}` : ''}`}>{t('auth.register')}</Link></> : <>{t('auth.haveAccount')} <Link to="/login">{t('auth.login')}</Link></>}
         </p>
-        {mode === 'login' && <p className="demo-hint muted small">{t('auth.demo')}: demo@noirfit.kg / demo12345</p>}
+        {mode === 'login' && (demoAcc ? (
+          <div className="demo-quick">
+            <span className="small muted">{t('auth.demoQuick')}</span>
+            <div className="demo-quick-row">
+              <button type="button" className="btn btn-outline btn-sm" data-demo="customer" disabled={busy} onClick={() => quick('customer')}>{t('auth.asCustomer')}</button>
+              <button type="button" className="btn btn-outline btn-sm" data-demo="admin" disabled={busy} onClick={() => quick('admin')}>{t('auth.asAdmin')}</button>
+            </div>
+          </div>
+        ) : <p className="demo-hint muted small">{t('auth.demo')}: demo@noirfit.kg / demo12345</p>)}
       </form>
     </div>
   );

@@ -2,11 +2,11 @@ import { dragProduct } from './LiveAI.jsx';
 import React, { useState } from 'react';
 import { useApp } from '../lib/store.jsx';
 import { Link, navigate } from '../lib/router.jsx';
-import { Price, ColorDot } from './Ui.jsx';
+import { Price, ColorDot, FadeImg } from './Ui.jsx';
 import { IconHeart, IconHeartFill, IconSpark, IconBag, IconClose } from './Icons.jsx';
 import { QrModal } from './QrModal.jsx';
 
-export function ProductCard({ p }) {
+export function ProductCard({ p, i = 0 }) {
   const { t, tr, favIds, toggleFav, addToCart } = useApp();
   const [ci, setCi] = useState(0);
   const [quick, setQuick] = useState(false);
@@ -17,10 +17,10 @@ export function ProductCard({ p }) {
   const fav = favIds.has(p.id);
   const discount = p.oldPrice ? Math.round((1 - p.price / p.oldPrice) * 100) : 0;
   return (
-    <article className="pcard">
+    <article className="pcard" style={{ '--i': Math.min(i, 11) }}>
       <div className="pcard-media">
         <Link to={`/product/${p.slug}?color=${color?.code || ''}`} className="pcard-img" aria-label={tr(p.name)}>
-          <img src={img} alt={`${tr(p.name)} — ${tr(color?.name)}`} loading="lazy" draggable onDragStart={dragProduct(p, color?.id)} />
+          <FadeImg src={img} alt={`${tr(p.name)} — ${tr(color?.name)}`} loading="lazy" draggable onDragStart={dragProduct(p, color?.id)} />
           {img2 && <img src={img2} alt="" className="alt" loading="lazy" draggable onDragStart={dragProduct(p, color?.id)} />}
         </Link>
         {p.isNew && <div className="pcard-tags"><span className="tag">{t('product.new')}</span></div>}
@@ -64,5 +64,5 @@ export function ProductCard({ p }) {
 }
 
 export function ProductGrid({ items, cols = 4 }) {
-  return <div className={`pgrid cols-${cols}`}>{items.map((p) => <ProductCard key={p.id} p={p} />)}</div>;
+  return <div className={`pgrid cols-${cols}`}>{items.map((p, i) => <ProductCard key={p.id} p={p} i={i} />)}</div>;
 }

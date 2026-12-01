@@ -15,7 +15,8 @@
     "reset-db": "node -e \"require('fs').rmSync('data',{recursive:true,force:true})\" && echo База удалена — при запуске создастся заново",
     "test": "node tests/i18n-check.mjs && node tests/api.test.mjs && node tests/gemini-server.mjs",
     "check:ai": "node scripts/check-ai.mjs",
-    "test:ui": "node scripts/build-demo.mjs && node tests/vton-mock.mjs && node tests/gemini-mock.mjs && node tests/halo.mjs && node tests/ai-look.mjs && node tests/live-mock.mjs"
+    "catalog": "node scripts/make-catalog.mjs",
+    "test:ui": "node scripts/build-demo.mjs && node tests/vton-mock.mjs && node tests/gemini-mock.mjs && node tests/garment-cut.mjs && node tests/halo.mjs && node tests/ai-look.mjs && node tests/live-mock.mjs && node tests/demo-flow.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.25.0",

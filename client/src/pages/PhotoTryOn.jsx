@@ -3,7 +3,7 @@ import { useApp } from '../lib/store.jsx';
 import { Link, navigate } from '../lib/router.jsx';
 import { post, fileToDataUrl } from '../lib/api.js';
 import { media } from '../lib/format.js';
-import { vtonSupports, hfToken } from '../lib/vton.js';
+import { vtonSupports, hfToken, garmentInput } from '../lib/vton.js';
 import { geminiKey, geminiModel } from '../lib/gemini.js';
 import AiProgress, { Compare, useAiGenerate, AiStatus, HfTokenModal, useVtonError, AiError, GeminiKeyModal, useGeminiOn, geminiNote, reasonKey } from '../components/AiProgress.jsx';
 import { TryOnCatalog, TryOnProduct, ModeSwitch } from '../components/TryOnCatalog.jsx';
@@ -83,6 +83,24 @@ export function AiResult({ result, product, onClose, onBuy, children }) {
       <GeminiKeyModal open={gemOpen} onClose={() => setGemOpen(false)} />
     </div>
   );
+}
+
+/**
+ * Что получит нейросеть в качестве вещи: вырезка с фото товара, официальное фото или рисунок.
+ * Считается заранее (пока человек выбирает размер) — генерация потом не ждёт, а покупатель видит вход нейросети.
+ */
+function useGarmentFeed(product, color, on) {
+  const [feed, setFeed] = useState(null); // { working } | { kind, url }
+  useEffect(() => {
+    if (!on) { setFeed(null); return undefined; }
+    let off = false;
+    setFeed({ working: true });
+    garmentInput(product, color)
+      .then((g) => { if (!off) setFeed({ kind: g.kind, url: g.canvas.toDataURL('image/jpeg', 0.86) }); })
+      .catch(() => { if (!off) setFeed(null); });
+    return () => { off = true; };
+  }, [product.id, color.id, on]);
+  return feed;
 }
 
 export default function PhotoTryOn({ token, product: initial, onExit, onLive = null }) {
@@ -201,6 +219,7 @@ export default function PhotoTryOn({ token, product: initial, onExit, onLive = n
     if (await addToCart(variant.id, 1, { silent: true })) toast(t('toast.added'), 'ok');
   };
   const supported = serverAi || vtonSupports(product) || gOn;
+  const feed = useGarmentFeed(product, color, photo.own && !serverAi && !gOn && vtonSupports(product));
   const label = !photo.own ? t('photo.mannequinBadge') : showAuto ? t('photo.previewBadge') : manual || auto.status === 'fail' ? t('photo.manualBadge') : t('photo.previewBadge');
 
   return (
@@ -263,10 +282,16 @@ export default function PhotoTryOn({ token, product: initial, onExit, onLive = n
             {!supported && <p className="pp-note">{t('vton.onlyTops')} <button type="button" className="link-muted small" onClick={() => setGemOpen(true)}>{t('gemini.allTypes')}</button></p>}
             {!serverAi && supported && (
               <>
+                {feed && (
+                  <div className="ai-feed">
+                    {feed.url ? <img src={feed.url} alt="" className="ai-feed-img" data-kind={feed.kind} /> : <span className="ai-feed-img ai-feed-wait" aria-hidden="true" />}
+                    <p><strong>{t('feed.title')}</strong> {feed.working ? t('feed.working') : t(`feed.${feed.kind}`)}</p>
+                  </div>
+                )}
                 <AiStatus type={product.type} />
                 <p className="pp-note">{gOn ? geminiNote(t) : t('vton.note')}</p>
                 <div className="pp-links">
-                  <button type="button" className="link-muted small pp-gemini" onClick={() => setGemOpen(true)}>{gOn ? t('gemini.on') : t('gemini.connect')}</button>
+                  <button type="button" className={`small pp-gemini ${gOn ? 'link-muted on' : ''}`} onClick={() => setGemOpen(true)}>{gOn ? t('gemini.on') : t('gemini.connect')}</button>
                   <button type="button" className="link-muted small" onClick={() => setTokenOpen(true)}>{hfToken.get() ? t('hf.on') : t('hf.more')}</button>
                 </div>
               </>

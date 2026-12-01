@@ -19,14 +19,35 @@ export function useGeminiOn() {
 /** Сравнение «до / после» для AI-примерки */
 export function Compare({ before, after }) {
   const { t } = useApp();
-  const [k, setK] = useState(50);
+  const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const [k, setK] = useState(still ? 50 : 100);
+  const raf = useRef(0);
+  const stop = () => { cancelAnimationFrame(raf.current); raf.current = 0; };
+  // готовый результат открывается шторкой: от вашего фото к примерке и обратно на середину — видно, что её можно двигать
+  useEffect(() => {
+    if (still) return undefined;
+    const ease = (x) => 1 - Math.pow(1 - x, 3);
+    const legs = [[100, 6, 1300], [6, 50, 700]];
+    let t0 = 0;
+    let leg = 0;
+    const step = (now) => {
+      if (!t0) t0 = now + 350;
+      const [a, b, ms] = legs[leg];
+      const x = Math.min(1, Math.max(0, (now - t0) / ms));
+      setK(Math.round(a + (b - a) * ease(x)));
+      if (x >= 1) { leg += 1; t0 = now; if (leg >= legs.length) { raf.current = 0; return; } }
+      raf.current = requestAnimationFrame(step);
+    };
+    raf.current = requestAnimationFrame(step);
+    return stop;
+  }, [after]);
   return (
-    <div className="compare">
+    <div className="compare" onPointerDown={stop}>
       <img src={after} alt="" />
       <div className="compare-before" style={{ clipPath: `inset(0 ${100 - k}% 0 0)` }}><img src={before} alt="" /></div>
-      <span className="compare-line" style={{ left: `${k}%` }} />
+      <span className="compare-line" style={{ left: `${k}%` }}><i /></span>
       <span className="compare-lbl l">{t('m.before')}</span><span className="compare-lbl r">{t('m.after')}</span>
-      <input type="range" min="0" max="100" value={k} onChange={(e) => setK(Number(e.target.value))} aria-label={t('m.before')} />
+      <input type="range" min="0" max="100" value={k} onChange={(e) => { stop(); setK(Number(e.target.value)); }} aria-label={t('m.before')} />
     </div>
   );
 }
@@ -50,6 +71,7 @@ export default function AiProgress({ image, stage, note = null, onCancel = null 
   }, []);
   const st = stage || {};
   const status = st.stage === 'check' ? t('vton.check')
+    : st.stage === 'prep' ? t('vton.prep')
     : st.stage === 'queue' ? t('vton.queue', { n: st.position != null ? st.position + 1 : '…' })
       : st.stage === 'generating' ? t('vton.generating')
         : st.stage === 'download' ? t('vton.download')
@@ -65,7 +87,7 @@ export default function AiProgress({ image, stage, note = null, onCancel = null 
     const run = (now - (st.genAt || now)) / 1000;
     pct = Math.round(Math.min(92, 8 + (run / st.expected) * 84));
   } else if (st.stage === 'queue') pct = 5;
-  else if (st.stage === 'connect' || st.stage === 'check') pct = 2;
+  else if (st.stage === 'connect' || st.stage === 'check' || st.stage === 'prep') pct = 2;
   return (
     <div className="ai-progress" role="status" aria-live="polite">
       {image && <img src={image} alt="" className="ai-progress-bg" />}

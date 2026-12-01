@@ -73,11 +73,11 @@ export function Header() {
             <LangSwitch compact />
             <button className="icon-btn only-desktop" onClick={() => setSearch(true)} aria-label={t('nav.search')}><IconSearch /></button>
             <Link to={user ? '/account/favorites' : '/login'} className="icon-btn only-desktop" aria-label={t('nav.favorites')}>
-              <IconHeart />{favIds.size > 0 && <span className="badge">{favIds.size}</span>}
+              <IconHeart />{favIds.size > 0 && <span key={favIds.size} className="badge bump">{favIds.size}</span>}
             </Link>
             <Link to={user ? (user.role === 'admin' ? '/account' : '/account') : '/login'} className="icon-btn" aria-label={t('nav.account')}><IconUser /></Link>
             <button className="icon-btn" onClick={() => setCartOpen(true)} aria-label={t('nav.cart')}>
-              <IconBag />{cart.count > 0 && <span className="badge">{cart.count}</span>}
+              <IconBag />{cart.count > 0 && <span key={cart.count} className="badge bump">{cart.count}</span>}
             </button>
           </div>
         </div>

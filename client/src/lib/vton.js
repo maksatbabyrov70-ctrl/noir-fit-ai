@@ -19,7 +19,7 @@
  * Если пользователь подключил свой ключ Google Gemini (gemini.js) — сначала пробуем Gemini: он мощнее,
  * умеет и обувь с аксессуарами и не упирается в дневной лимит (но платный). Не получилось — бесплатные модели.
  */
-import { GROUP, loadImage, prepareProductPhoto } from './tryon-engine.js';
+import { GROUP, loadImage, prepareProductPhoto, garmentFromPhoto } from './tryon-engine.js';
 import { media } from './format.js';
 import * as lite from './gradio-lite.js';
 import { geminiKey, geminiTryOn, personFrame } from './gemini.js';
@@ -81,29 +81,62 @@ export async function personBlob(src, hint = null) {
   return { blob: await toBlob(c), preview: c.toDataURL('image/jpeg', 0.9) };
 }
 
-/** Вещь на белом фоне 768×1024: официальное фото без фона (если загружено) или аккуратный рисунок изделия */
-export async function garmentBlob(product, color) {
-  const imgs = (color && color.images) || [];
-  const real = imgs.find((i) => i.kind === 'cutout') || imgs.find((i) => i.kind === 'upload');
+/** Лист 768×1024 с вещью по центру (так нейросети примерки видели вещи при обучении) */
+function onSheet(src) {
   const c = document.createElement('canvas'); c.width = 768; c.height = 1024;
   const ctx = c.getContext('2d');
   ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, 768, 1024);
-  let src;
-  if (real) src = prepareProductPhoto(await loadImage(real.url), GROUP[product.type] || 'top');
-  else src = await loadImage(media(`/media/garment/${product.type}/${color.hex.slice(1)}.svg?view=flat`));
   const sw = src.naturalWidth || src.width, sh = src.naturalHeight || src.height;
   const s = Math.min(700 / sw, 960 / sh);
+  ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(src, (768 - sw * s) / 2, (1024 - sh * s) / 2, sw * s, sh * s);
-  return toBlob(c);
+  return c;
 }
+
+/** Рисунок вещи в цвете варианта — когда фото нет или его не удалось прочитать */
+async function drawingSheet(product, color) {
+  return onSheet(await loadImage(media(`/media/garment/${product.type}/${color.hex.slice(1)}.svg?view=flat`)));
+}
+
+/** Фото с витрины в размере, которого хватает, чтобы вырезать вещь (в карточке товара оно меньше) */
+const shopPhotoUrl = (url) => String(url).replace(/([?&])w=\d+/, '$1w=1280');
+
 /**
- * Для Gemini — то фото вещи, которое видит покупатель: официальное (без фона или обычное), иначе фото с витрины
- * (Gemini берёт с него только вещь, даже если её носит модель). Не загрузилось (сеть, CORS) — рисунок вещи.
+ * Изображение вещи для нейросетей примерки (бесплатные модели и живое видео Decart):
+ *   'photo'   — официальное фото товара из админки (без фона);
+ *   'catalog' — вещь вырезана с фото на витрине, где она на модели (см. garmentFromPhoto);
+ *   'drawing' — рисунок вещи в цвете варианта: фото нет или вырезать не получилось.
+ * kind попадает в подпись под результатом — покупатель видит, что именно ушло в нейросеть.
+ * Возвращает { canvas, blob, kind }.
+ */
+export async function garmentInput(product, color, { cut = true } = {}) {
+  const imgs = (color && color.images) || [];
+  const real = imgs.find((i) => i.kind === 'cutout') || imgs.find((i) => i.kind === 'upload');
+  let canvas = null, kind = 'drawing';
+  if (real) {
+    try { canvas = onSheet(prepareProductPhoto(await loadImage(real.url), GROUP[product.type] || 'top')); kind = 'photo'; } catch { /* ниже — другие источники */ }
+  }
+  const shop = !canvas && cut && imgs.find((i) => i.kind === 'photo');
+  if (shop) {
+    // нейросети позы и сегментации грузятся из сети: если долго — не держим генерацию, берём рисунок
+    try { canvas = await withTimeout(garmentFromPhoto(shopPhotoUrl(shop.url), product.type), 25000, 'CUT_TIMEOUT'); } catch { canvas = null; }
+    if (canvas) kind = 'catalog';
+  }
+  if (!canvas) { canvas = await drawingSheet(product, color); kind = 'drawing'; }
+  return { canvas, blob: await toBlob(canvas), kind };
+}
+
+/** Только файл изображения вещи (для живого видео Decart) */
+export async function garmentBlob(product, color) { return (await garmentInput(product, color)).blob; }
+
+/**
+ * Для Gemini — то фото вещи, которое видит покупатель: официальное (без фона), иначе фото с витрины целиком
+ * (Gemini сам берёт с него только вещь, даже если она на модели). Не загрузилось (сеть, CORS) — рисунок вещи.
  * kind: 'photo' | 'catalog' | 'drawing' — для честной подписи у результата.
  */
 async function garmentForGemini(product, color) {
   const imgs = (color && color.images) || [];
-  if (imgs.some((i) => i.kind === 'cutout' || i.kind === 'upload')) return { blob: await garmentBlob(product, color), kind: 'photo' };
+  if (imgs.some((i) => i.kind === 'cutout' || i.kind === 'upload')) { const g = await garmentInput(product, color, { cut: false }); return { blob: g.blob, kind: g.kind }; }
   const shop = imgs.find((i) => i.kind === 'photo');
   if (shop) {
     try {
@@ -114,11 +147,8 @@ async function garmentForGemini(product, color) {
       return { blob: await toBlob(c), kind: 'catalog' }; // «грязный» холст (нет CORS) бросит ошибку — тогда рисунок
     } catch { /* ниже — рисунок */ }
   }
-  return { blob: await garmentBlob(product, color), kind: 'drawing' };
+  return { blob: await toBlob(await drawingSheet(product, color)), kind: 'drawing' };
 }
-
-/** Какое изображение вещи уйдёт в нейросеть: фото товара или рисунок (для честной подписи) */
-export const garmentKind = (color) => ((color && color.images) || []).some((i) => i.kind === 'cutout' || i.kind === 'upload') ? 'photo' : 'drawing';
 
 /** Пустой прозрачный слой (CatVTON ждёт слой маски; пустой → маска строится автоматически) */
 let blankLayer = null;
@@ -129,7 +159,9 @@ async function blank() {
   return blankLayer;
 }
 
-const TYPE_EN = { tshirt: 'T-shirt', longsleeve: 'long sleeve top', shirt: 'shirt', hoodie: 'hoodie', jacket: 'jacket', puffer: 'puffer jacket', jeans: 'jeans', pants: 'trousers', shorts: 'shorts', dress: 'dress', skirt: 'skirt' };
+const TYPE_EN = { tshirt: 'short sleeve T-shirt', longsleeve: 'long sleeve top', shirt: 'shirt', hoodie: 'hoodie', jacket: 'jacket', puffer: 'puffer jacket', jeans: 'jeans', pants: 'trousers', shorts: 'shorts', dress: 'dress', skirt: 'skirt' };
+/** Короткое описание вещи для нейросети: цвет и тип («black hoodie»). Бренд не пишем — модель может дорисовать случайную надпись. */
+export const garmentDesc = (product, color) => `${String((color && color.name && color.name.en) || '').toLowerCase()} ${TYPE_EN[product.type] || 'garment'}`.trim();
 
 /**
  * Нейросети. gpu — сколько секунд GPU Space просит у ZeroGPU на один запуск (так он списывает лимит),
@@ -341,7 +373,7 @@ async function fetchResult(url, signal) {
  * Запуск генерации.
  * onStatus({ stage: 'check'|'connect'|'queue'|'generating'|'download'|'retry'|'next', model, space, position, eta, progress, expected, startedAt })
  * signal — AbortSignal для кнопки «Отменить».
- * Возвращает { image, before, model, space, remote, seconds, garment: 'photo'|'drawing' }.
+ * Возвращает { image, before, model, space, remote, seconds, garment: 'photo'|'catalog'|'drawing'|'custom' }.
  */
 export async function freeTryOn({ personSrc, product, color, custom = null, hint = null, onStatus = () => {}, signal = null, timeoutMs = 240000 }) {
   if (typeof window !== 'undefined' && window.__NOIR_TEST_VTON) return window.__NOIR_TEST_VTON({ personSrc, product, custom, onStatus, signal });
@@ -351,7 +383,6 @@ export async function freeTryOn({ personSrc, product, color, custom = null, hint
   const gKey = geminiKey.get();
   if (!order && !gKey) throw err('VTON_UNSUPPORTED');
   onStatus({ stage: 'check' });
-  const kind = custom ? 'custom' : garmentKind(color);
   const tried = [];
   let gErr = null;
   // 1) свой ключ Gemini: платно, без дневного лимита, умеет и обувь с аксессуарами
@@ -379,10 +410,12 @@ export async function freeTryOn({ personSrc, product, color, custom = null, hint
   }
   // 2) бесплатные нейросети Hugging Face
   const token = hfToken.get();
-  const [person, garment, layer] = await Promise.all([personBlob(personSrc, hint), custom ? custom.blob : garmentBlob(product, color), blank()]);
+  onStatus({ stage: 'prep' });
+  const [person, g, layer] = await Promise.all([personBlob(personSrc, hint), custom ? { blob: custom.blob, kind: 'custom' } : garmentInput(product, color), blank()]);
   if (signal && signal.aborted) throw err('VTON_CANCELLED');
-  const desc = custom ? 'garment' : `${(product.brand && product.brand.name) || ''} ${TYPE_EN[product.type] || 'garment'}`.trim();
-  const input = { person: person.blob, garment, layer, desc, grp };
+  const kind = g.kind;
+  const desc = custom ? 'garment' : garmentDesc(product, color);
+  const input = { person: person.blob, garment: g.blob, layer, desc, grp };
   // какие Space сейчас живы (параллельно, кэш 2 минуты)
   const plan = [];
   await Promise.all(order.map(async (key, i) => {

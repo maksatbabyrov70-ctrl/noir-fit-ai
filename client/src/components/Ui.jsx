@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { IconClose } from './Icons.jsx';
 import { useApp } from '../lib/store.jsx';
@@ -6,6 +6,26 @@ import { Link } from '../lib/router.jsx';
 
 export function Spinner({ label }) {
   return <div className="spinner-wrap" role="status"><span className="spinner" />{label && <span>{label}</span>}</div>;
+}
+
+/** Картинка, которая плавно проявляется после загрузки (пока грузится — под ней переливается заглушка). */
+export function FadeImg({ className = '', src, ...rest }) {
+  const ref = useRef(null);
+  const [ok, setOk] = useState(false);
+  useEffect(() => { const el = ref.current; setOk(!!(el && el.complete && el.naturalWidth)); }, [src]);
+  return <img ref={ref} src={src} {...rest} className={`${className} fade-img ${ok ? 'in' : ''}`.trim()} onLoad={() => setOk(true)} onError={() => setOk(true)} />;
+}
+
+/** Заглушка сетки товаров на время загрузки: те же размеры, что у карточек, — страница не прыгает. */
+export function GridSkeleton({ n = 4, cols = 4, pick = false }) {
+  const { t } = useApp();
+  return (
+    <div className={pick ? 'pick-grid sk-grid' : `pgrid cols-${cols} sk-grid`} role="status" aria-label={t('common.loading')}>
+      {Array.from({ length: n }, (_, i) => (
+        <div key={i} className="sk-card" aria-hidden="true"><span className="sk sk-img" /><span className="sk sk-line w40" /><span className="sk sk-line" /><span className="sk sk-line w30" /></div>
+      ))}
+    </div>
+  );
 }
 
 export function Empty({ title, text, action }) {

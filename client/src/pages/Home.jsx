@@ -3,7 +3,7 @@ import { useApp } from '../lib/store.jsx';
 import { Link } from '../lib/router.jsx';
 import { get } from '../lib/api.js';
 import { ProductGrid } from '../components/ProductCard.jsx';
-import { Spinner, Price } from '../components/Ui.jsx';
+import { Spinner, Price, GridSkeleton } from '../components/Ui.jsx';
 import { media } from '../lib/format.js';
 import { IconArrow, IconSpark, IconTruck, IconShield, IconQr } from '../components/Icons.jsx';
 
@@ -161,7 +161,7 @@ export default function Home() {
           <h2>{t('home.popular')}</h2>
           <Link to="/catalog?sort=popular" className="link-arrow">{t('home.viewAll')} <IconArrow size={16} /></Link>
         </div>
-        {popular ? <ProductGrid items={popular} /> : <Spinner />}
+        {popular ? <ProductGrid items={popular} /> : <GridSkeleton n={4} />}
       </section>
 
       <section className="howto">
@@ -187,7 +187,7 @@ export default function Home() {
           <h2>{t('home.new')}</h2>
           <Link to="/catalog?new=1" className="link-arrow">{t('home.viewAll')} <IconArrow size={16} /></Link>
         </div>
-        {fresh ? <ProductGrid items={fresh} /> : <Spinner />}
+        {fresh ? <ProductGrid items={fresh} /> : <GridSkeleton n={4} />}
       </section>
 
       <section className="container section bx">

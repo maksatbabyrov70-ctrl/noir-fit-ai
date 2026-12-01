@@ -102,6 +102,7 @@ export async function startLive({ meta, facing = 'user', onStream, onState, onTi
 
 /**
  * Надеть вещь: картинка вещи (на белом фоне, ≥512 px) + описание.
+ * Вещь берётся с официального фото или вырезается с фото на витрине (vton.js → garmentInput); рисунок — запасной вариант.
  * Можно вызывать сколько угодно раз за сессию — переподключаться не нужно.
  */
 export async function dressLive(rt, { product, color, custom }) {
@@ -109,8 +110,8 @@ export async function dressLive(rt, { product, color, custom }) {
   const prompt = custom ? CUSTOM_PROMPT : livePrompt(product, color);
   let last;
   for (const send of [
-    () => rt.setImage(image, { prompt, enhance: false }), // так делает официальный пример Decart tryon-examples
-    () => rt.set({ prompt, image, enhance: false }),
+    () => rt.set({ prompt, image, enhance: false }), // по документации Decart: картинка вещи + подробное описание
+    () => rt.setImage(image, { prompt, enhance: false }), // старые версии SDK
   ]) {
     try { await send(); return; } catch (e) { last = e; }
   }

@@ -188,7 +188,7 @@ export function useAiLook({ engineRef }) {
 }
 
 /** Экран ожидания и строка «AI-образ включён» */
-export function AiLookLayer({ look, ai, garment }) {
+export function AiLookLayer({ look, ai, garment, onRedo = null }) {
   const { t } = useApp();
   const l = look.look;
   if (!l) return null;
@@ -198,7 +198,7 @@ export function AiLookLayer({ look, ai, garment }) {
       <div className="live-bar look-bar" role="status">
         <IconSpark size={14} />
         <span>{t('look.on')}{l.model ? ` · ${l.model}` : ''}</span>
-        <button onClick={() => look.start(garment())}>{t('look.redo')}</button>
+        <button onClick={() => (onRedo ? onRedo() : look.start(garment()))}>{t('look.redo')}</button>
         <button className="look-x" onClick={look.stop} aria-label={t('look.off')} title={t('look.off')}>✕</button>
       </div>
       <button className="look-tip" onClick={() => ai.setSettings(true)}>{t('look.tip')}</button>

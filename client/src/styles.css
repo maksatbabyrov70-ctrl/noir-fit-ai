@@ -1756,3 +1756,126 @@ h1 { font-size: clamp(26px, 2.6vw, 36px); }
 /* под результатом бесплатной нейросети: как получить точнее */
 .res-better { margin: 0; color: rgba(255, 255, 255, .78); line-height: 1.45; }
 .res-better-btn { padding: 0; border: 0; background: none; color: #fff; font: inherit; font-weight: 700; text-decoration: underline; text-decoration-color: var(--cobalt); text-decoration-thickness: 2px; text-underline-offset: 3px; cursor: pointer; }
+
+/* ---------- Спуск AI-фото: поза и отсчёт 3-2-1 ---------- */
+.shutter { position: absolute; inset: 0; z-index: 9; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; text-align: center; color: #fff; background: radial-gradient(ellipse at 50% 45%, rgba(0, 0, 0, .18), rgba(0, 0, 0, .6)); pointer-events: none; }
+.shutter > * { pointer-events: auto; }
+.shutter-n { font-family: var(--display); font-weight: 800; font-size: clamp(120px, 34vw, 220px); line-height: .8; font-variant-numeric: tabular-nums; text-shadow: 0 6px 40px rgba(0, 0, 0, .55); animation: shutterPop .72s var(--ease) both; }
+@keyframes shutterPop { 0% { transform: scale(1.5); opacity: 0; } 22% { transform: scale(1); opacity: 1; } 78% { opacity: 1; } 100% { transform: scale(.86); opacity: .25; } }
+.shutter-wait { width: 76px; height: 76px; border: 4px solid rgba(255, 255, 255, .28); border-top-color: var(--cobalt); border-radius: 50%; animation: spin 1s linear infinite; }
+.shutter-text { margin: 0; max-width: 20em; font-size: 17px; font-weight: 600; line-height: 1.35; text-shadow: 0 2px 14px rgba(0, 0, 0, .8); }
+.shutter-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.shutter-flash { position: absolute; inset: 0; z-index: 9; background: #fff; pointer-events: none; animation: shutterFlash .24s ease-out both; }
+@keyframes shutterFlash { from { opacity: .85; } to { opacity: 0; } }
+.tow .shutter-n { font-size: 110px; }
+.tow .shutter-text { font-size: 14px; }
+@media (prefers-reduced-motion: reduce) { .shutter-n { animation: none; } .shutter-flash { display: none; } .shutter-wait { animation-duration: 3s; } }
+/* что уйдёт в нейросеть вместо «вещи» */
+.ai-feed { display: grid; grid-template-columns: 54px minmax(0, 1fr); gap: 12px; align-items: center; padding: 10px; border: 1px solid rgba(255, 255, 255, .14); background: rgba(255, 255, 255, .04); }
+.ai-feed-img { display: block; width: 54px; aspect-ratio: 3 / 4; object-fit: cover; background: #fff; }
+.ai-feed-wait { background: linear-gradient(100deg, rgba(255, 255, 255, .08) 30%, rgba(255, 255, 255, .2) 50%, rgba(255, 255, 255, .08) 70%) 0 0 / 200% 100%; animation: shimmer 1.3s linear infinite; }
+.ai-feed p { margin: 0; font-size: 13px; line-height: 1.4; color: rgba(255, 255, 255, .78); }
+.ai-feed strong { color: #fff; font-weight: 600; }
+@keyframes shimmer { to { background-position: -200% 0; } }
+/* нейросети примерочной: статус и подключение */
+.tech-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
+.tech-grid .card { display: flex; flex-direction: column; gap: 12px; padding: 22px; }
+.tech-grid .card h3 { margin: 0; font-size: 18px; }
+.tag-ai { background: var(--cobalt); color: #fff; }
+.ai-setup .ai-state { align-items: flex-start; line-height: 1.4; background: #f5f5f5; }
+.ai-setup .ai-state.on { background: var(--cobalt-soft); }
+.ai-setup .ai-state .status-dot { flex: none; margin-top: 5px; }
+.ai-setup-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: auto; }
+@media (max-width: 1180px) { .tech-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 700px) { .tech-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---------- Правки после общего прохода по экранам ---------- */
+/* строка товара в камере: цена не сжимается и не наезжает на «Цвет и размер» */
+.cam-line .price { flex: none; }
+.cam-line .price-old { display: none; }
+/* страница товара из QR: шапка сайта уже есть — вторая строка с логотипом не нужна, остаётся статус */
+.m-top { justify-content: flex-end; padding: 8px 16px; border-bottom: 0; background: #f5f5f5; }
+.m-top .logo { display: none; }
+.m-badge { font-size: 13px; }
+.m-body h1 { font-size: 22px; font-weight: 600; line-height: 1.25; letter-spacing: -.01em; }
+.m-body .price-lg { margin: 0 0 6px; font-family: var(--sans); font-weight: 600; font-size: 21px; letter-spacing: 0; gap: 10px; }
+.m-body .price-lg .price-sale { color: var(--sale); }
+.m-body .price-lg .price-old { font-size: 16px; font-weight: 400; }
+.m-gallery img { background: #f2f2f2; }
+/* примерочная: шаги в две колонки без выхода за край; подписи карточек — в одну линию с брендом */
+.steps-row { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.step { min-width: 0; }
+.pick-card .pick-name, .pick-card small { padding: 0; }
+.pick-img { border-radius: 0; }
+@media (max-width: 760px) {
+  .steps-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 26px; }
+  .step { padding: 12px; gap: 8px; font-size: 13px; }
+  .step > svg { display: none; }
+  .tryon-pick.one .pick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 10px; }
+}
+/* админка на телефоне: вкладки не растягиваются по высоте, таблицы прокручиваются вбок и не сжимают текст */
+@media (max-width: 1024px) {
+  .admin { align-content: start; grid-template-rows: auto 1fr; }
+  .admin-nav { align-items: center; border-bottom: 1px solid var(--line); scrollbar-width: none; }
+  .admin-nav::-webkit-scrollbar { display: none; }
+  .admin-nav a { flex: none; }
+}
+@media (max-width: 760px) {
+  .admin-main { padding-top: 20px; }
+  .admin-main h1 { font-size: 24px; }
+  .table-wrap > .table { min-width: 640px; }
+  .admin .two-col { grid-template-columns: minmax(0, 1fr); }
+  .admin .card { min-width: 0; padding: 18px 16px; }
+  .admin .card > .table td { padding: 10px 6px; overflow-wrap: anywhere; }
+  .admin .card .row-between { gap: 12px; align-items: baseline; }
+  .admin .card .row-between h3 { margin: 0; }
+  .admin .card .link-arrow { flex: none; white-space: nowrap; }
+}
+/* «Подключить Gemini» — заметная кнопка, пока не подключён */
+.pp-links .pp-gemini:not(.on) { flex: 1 1 100%; padding: 11px 14px; border: 1px solid rgba(255, 255, 255, .32); background: rgba(31, 59, 255, .16); color: #fff; font-size: 13.5px; font-weight: 600; text-align: left; text-decoration: none; cursor: pointer; }
+.pp-links .pp-gemini:not(.on):hover { background: rgba(31, 59, 255, .3); border-color: #fff; }
+
+/* ---------- Отклик интерфейса: загрузка, появление, подтверждение действий ---------- */
+/* фото товара проявляется после загрузки; пока грузится — под ним переливается заглушка */
+.fade-img { opacity: 0; transition: opacity .45s var(--ease); }
+.fade-img.in { opacity: 1; }
+.sk {
+  background: linear-gradient(100deg, #eeeeee 40%, #f8f8f8 50%, #eeeeee 60%) 0 0 / 200% 100%;
+  animation: shimmer 1.4s linear infinite;
+}
+/* отдельным правилом: браузер без :has() пропустит только его, заглушки сетки останутся */
+.pcard-img:has(> .fade-img:not(.in)), .pick-img:has(> .fade-img:not(.in)) {
+  background: linear-gradient(100deg, #eeeeee 40%, #f8f8f8 50%, #eeeeee 60%) 0 0 / 200% 100%;
+  animation: shimmer 1.4s linear infinite;
+}
+/* заглушка сетки: те же пропорции, что у карточек */
+.sk { display: block; }
+.sk-card { display: flex; flex-direction: column; gap: 8px; }
+.sk-img { aspect-ratio: 3 / 4; margin-bottom: 6px; }
+.pick-grid .sk-img { aspect-ratio: 4 / 5; }
+.sk-line { height: 12px; width: 78%; }
+.sk-line.w40 { width: 40%; }
+.sk-line.w30 { width: 30%; }
+/* карточки приходят по очереди, когда загрузился список */
+@keyframes cardIn { from { opacity: 0; transform: translateY(10px); } }
+.pgrid .pcard { animation: cardIn .5s var(--ease) both; animation-delay: calc(var(--i, 0) * 45ms); }
+/* счётчики в шапке отзываются на добавление */
+@keyframes bump { 0% { transform: scale(.4); } 55% { transform: scale(1.28); } 100% { transform: scale(1); } }
+.badge.bump { animation: bump .38s var(--ease); }
+.pcard-fav.on svg { animation: pop .3s var(--ease); }
+/* шапка отделяется от страницы, когда под ней есть содержимое */
+.header.scrolled { box-shadow: 0 12px 28px -24px rgba(0, 0, 0, .55); }
+/* «до / после»: ручка на шторке — видно, что её можно двигать */
+.compare-line i { position: absolute; top: 50%; left: 50%; width: 38px; height: 38px; margin: -19px 0 0 -19px; border-radius: 50%; background: #fff; box-shadow: 0 2px 12px rgba(0, 0, 0, .4); }
+.compare-line i::before, .compare-line i::after { content: ''; position: absolute; top: 50%; width: 7px; height: 7px; border: solid #111; border-width: 2px 2px 0 0; }
+.compare-line i::before { left: 10px; transform: translateY(-50%) rotate(-135deg); }
+.compare-line i::after { right: 10px; transform: translateY(-50%) rotate(45deg); }
+/* примерочная: метка QR — нейтральная, красный остаётся для скидок */
+.tech-grid .tag-light { background: #fff; color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+/* вход: учебные аккаунты демо-версии */
+.demo-quick { display: flex; flex-direction: column; gap: 10px; padding: 14px; background: #f5f5f5; }
+.demo-quick-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.demo-quick-row .btn { background: #fff; padding-inline: 8px; white-space: normal; line-height: 1.25; min-height: 44px; }
+@media (max-width: 420px) { .demo-quick-row { grid-template-columns: minmax(0, 1fr); } }
+/* админка: миниатюра товара не сжимается в узкой таблице */
+.table .thumb { min-width: 44px; max-width: none; }

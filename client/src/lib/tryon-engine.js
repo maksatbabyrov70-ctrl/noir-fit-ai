@@ -137,6 +137,31 @@ function averageTone(canvas) {
   } catch { return null; }
 }
 
+/** Сумма по квадратному окну (2r+1)² скользящей суммой — время не зависит от радиуса */
+function boxSum(src, w, h, r) {
+  const tmp = new Float32Array(src.length), out = new Float32Array(src.length);
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    let s = 0;
+    for (let x = 0; x <= Math.min(w - 1, r); x++) s += src[row + x];
+    for (let x = 0; x < w; x++) {
+      tmp[row + x] = s;
+      if (x + r + 1 < w) s += src[row + x + r + 1];
+      if (x - r >= 0) s -= src[row + x - r];
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    let s = 0;
+    for (let y = 0; y <= Math.min(h - 1, r); y++) s += tmp[y * w + x];
+    for (let y = 0; y < h; y++) {
+      out[y * w + x] = s;
+      if (y + r + 1 < h) s += tmp[(y + r + 1) * w + x];
+      if (y - r >= 0) s -= tmp[(y - r) * w + x];
+    }
+  }
+  return out;
+}
+
 /** Быстрое размытие маленькой карты (box blur по строкам и столбцам) */
 function boxBlur(src, w, h, r) {
   const tmp = new Float32Array(src.length), out = new Float32Array(src.length);
@@ -1571,6 +1596,40 @@ export class TryOnEngine {
     return h;
   }
 
+  /**
+   * Годится ли текущий кадр для AI-фото. Для верха: голова, оба плеча и талия в кадре, человек не вплотную и стоит ровно.
+   * { ready, issue }: issue — 'NO_BODY' | 'SHOULDERS' | 'STEP_BACK' | 'FACE' | 'FULL_BODY' | 'FEET' | 'HOLD'.
+   * Если нейросеть позы не загрузилась, проверять нечем: { ready: true, unknown: true }.
+   */
+  shotCheck() {
+    if (!this.landmarker) return { ready: true, unknown: true };
+    const lm = this.smooth;
+    if (!lm) return { ready: false, issue: 'NO_BODY' };
+    const v = (i) => (lm[i] ? lm[i].visibility ?? 1 : 0);
+    const inside = (i, m = 0.02) => lm[i].x > m && lm[i].x < 1 - m && lm[i].y > m && lm[i].y < 1 - m;
+    const grp = this.group;
+    let issue = null;
+    if (grp === 'pants' || grp === 'shorts' || grp === 'skirt') {
+      if (v(23) < 0.5 || v(24) < 0.5) issue = 'STEP_BACK';
+      else if (v(25) < 0.5 || v(26) < 0.5 || (grp === 'pants' && (v(27) < 0.45 || v(28) < 0.45))) issue = 'FULL_BODY';
+    } else if (grp === 'shoes') {
+      if (v(27) < 0.45 || v(28) < 0.45) issue = 'FEET';
+    } else if (v(11) < 0.6 || v(12) < 0.6 || !inside(11) || !inside(12)) issue = 'SHOULDERS';
+    else if (Math.abs(lm[11].x - lm[12].x) > 0.62) issue = 'STEP_BACK'; // плечи почти во всю ширину кадра — слишком близко
+    else if (v(23) < 0.5 || v(24) < 0.5 || lm[23].y > 0.99 || lm[24].y > 0.99) issue = 'STEP_BACK';
+    else if (v(0) < 0.5 || lm[0].y < 0.04) issue = 'FACE';
+    // стоит ли ровно: насколько сдвинулся центр плеч с прошлой проверки
+    if (lm[11] && lm[12]) {
+      const now = performance.now();
+      const c = { x: (lm[11].x + lm[12].x) / 2, y: (lm[11].y + lm[12].y) / 2, at: now };
+      const p = this.shotRef;
+      const moving = !!p && now - p.at < 1200 && Math.hypot(c.x - p.x, c.y - p.y) > 0.03;
+      if (!p || moving || now - p.at > 300) this.shotRef = c;
+      if (!issue && moving) issue = 'HOLD';
+    }
+    return { ready: !issue, issue };
+  }
+
   /** Кадр с наложением (AR-результат) */
   snapshot(type = 'image/jpeg', q = 0.9) { return this.canvas.toDataURL(type, q); }
 
@@ -1669,4 +1728,271 @@ export async function fitOnPhoto(photoSrc, { src, type, hex, productPhoto, produ
   const hint = engine.drawGarment(P, g);
   if (hint === 'SHOULDERS' || hint === 'STEP_BACK' && GROUP[type] !== 'top' || hint === 'FULL_BODY' || hint === 'FEET' || hint === 'FACE') return { ok: false, code: 'POSE_' + hint, pose };
   return { ok: true, image: out.toDataURL('image/jpeg', 0.92), hint, pose };
+}
+
+/* ---------- Вещь с фото на витрине → вещь на белом фоне (вход для нейросетей) ---------- */
+
+const HEM_K = { tshirt: 0.12, longsleeve: 0.12, shirt: 0.16, hoodie: 0.14, jacket: 0.24, puffer: 0.2 };
+const cutCache = new Map();
+
+/**
+ * На витрине вещь показана на человеке. Нейросетям примерки (IDM-VTON, Leffa, CatVTON, Decart) нужна
+ * сама вещь на чистом фоне — иначе они получают рисунок без фактуры и логотипа.
+ * Вырезаем верх прямо в браузере:
+ *  1) поза модели на фото: плечи и бёдра;
+ *  2) нейросеть сегментации отмечает, где одежда;
+ *  3) низ отрезается: по смене цвета (футболка → джинсы) или чуть ниже линии бёдер;
+ *     остаётся связная область от груди — вместе с рукавами, воротником и капюшоном;
+ *  4) рука или ремень сумки поперёк корпуса закрашиваются тканью (вырез у шеи не трогаем);
+ *  5) вещь ставится на белый фон 768×1024.
+ * Возвращает canvas (в canvas.cut — что получилось) или null: тогда берётся рисунок вещи.
+ */
+export function garmentFromPhoto(src, type = 'hoodie') {
+  const key = `${type}|${src}`;
+  if (!cutCache.has(key)) {
+    const job = cutFromPhoto(src, type).catch(() => null);
+    cutCache.set(key, job);
+    job.then((c) => { if (!c) setTimeout(() => cutCache.delete(key), 30000); }); // сбой сети — позже попробуем снова
+  }
+  return cutCache.get(key);
+}
+
+async function cutFromPhoto(src, type) {
+  if ((GROUP[type] || 'top') !== 'top') return null;
+  const img = await loadImage(src);
+  const k = Math.min(1, 1280 / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+  const w = Math.round((img.naturalWidth || 1) * k), h = Math.round((img.naturalHeight || 1) * k);
+  if (w < 240 || h < 240) return null;
+  const base = document.createElement('canvas'); base.width = w; base.height = h;
+  const bx = base.getContext('2d', { willReadFrequently: true });
+  bx.drawImage(img, 0, 0, w, h);
+  let pix;
+  try { pix = bx.getImageData(0, 0, w, h); } catch { return null; } // чужой сайт не разрешил читать картинку
+
+  // 1) поза модели
+  const test = typeof window !== 'undefined' && window.__NOIR_TEST_LANDMARKER;
+  const lmk = test || await loadMediaPipe('IMAGE');
+  let res = null;
+  try { res = !test && typeof lmk.detect === 'function' ? lmk.detect(base) : lmk.detectForVideo(base, performance.now()); } catch { res = null; }
+  try { ((res && res.segmentationMasks) || []).forEach((m) => m && m.close && m.close()); } catch { /* старый API */ }
+  const lm = res && res.landmarks && res.landmarks[0];
+  if (!lm) return null;
+
+  // 2) где одежда
+  const seg = await loadSegmenter('IMAGE');
+  const cls = await segmentStill(seg, base);
+  if (!cls) return null;
+  let max = 0;
+  for (let i = 0; i < cls.arr.length; i += 97) if (cls.arr[i] > max) max = cls.arr[i];
+  const scale = max > 6 ? 5 / 255 : 1;
+
+  // рабочая сетка с пропорциями снимка (у маски нейросети они свои): геометрия считается без искажений
+  const gk = Math.min(1, 384 / Math.max(w, h));
+  const gw = Math.max(8, Math.round(w * gk)), gh = Math.max(8, Math.round(h * gk)), N = gw * gh;
+  const cl = new Uint8Array(N), front = new Uint8Array(N); // одежда; то, что может её заслонять: кожа тела, волосы, аксессуары
+  let count = 0;
+  for (let y = 0; y < gh; y++) {
+    const my = Math.min(cls.h - 1, Math.floor(((y + 0.5) * cls.h) / gh));
+    for (let x = 0; x < gw; x++) {
+      const raw = cls.arr[my * cls.w + Math.min(cls.w - 1, Math.floor(((x + 0.5) * cls.w) / gw))];
+      const c = scale === 1 ? raw : Math.round(raw * scale);
+      if (c === SEG.clothes) { cl[y * gw + x] = 1; count++; } else if (c === SEG.skin || c === 1 || c === 5) front[y * gw + x] = 1;
+    }
+  }
+  if (count < N * 0.02) return null;
+  const sm = document.createElement('canvas'); sm.width = gw; sm.height = gh;
+  const sx = sm.getContext('2d', { willReadFrequently: true });
+  sx.imageSmoothingQuality = 'high';
+  sx.drawImage(base, 0, 0, gw, gh);
+  const sd = sx.getImageData(0, 0, gw, gh).data;
+
+  // оси корпуса: t — вдоль корпуса (0 у плеч, 1 у бёдер), u — поперёк (в точках сетки)
+  const pt = (i) => ({ x: lm[i].x * gw, y: lm[i].y * gh, v: lm[i].visibility ?? 1 });
+  const seen = (p) => p.v > 0.45;
+  let A = pt(11), B = pt(12);
+  if (!seen(A) || !seen(B)) return null;
+  if (B.x < A.x) { const t = A; A = B; B = t; }
+  const sw = Math.hypot(B.x - A.x, B.y - A.y);
+  const sh = { x: (A.x + B.x) / 2, y: (A.y + B.y) / 2 };
+  const HA = pt(23), HB = pt(24), hips = seen(HA) && seen(HB);
+  let ey = hips ? { x: (HA.x + HB.x) / 2 - sh.x, y: (HA.y + HB.y) / 2 - sh.y } : { x: -(B.y - A.y), y: B.x - A.x };
+  if (ey.y < 0) ey = { x: -ey.x, y: -ey.y };
+  const el = Math.hypot(ey.x, ey.y) || 1;
+  ey = { x: ey.x / el, y: ey.y / el };
+  const torso = hips ? el : Math.max(sw * 1.5, gh * 0.22);
+  const ex = { x: ey.y, y: -ey.x };
+  const profile = sw < torso * 0.3; // модель стоит боком: ширины плеч почти нет, корпус считаем только по маске
+  const T = (x, y) => ((x - sh.x) * ey.x + (y - sh.y) * ey.y) / torso;
+  const U = (x, y) => (x - sh.x) * ex.x + (y - sh.y) * ex.y;
+
+  // 3) где кончается вещь: полоса за полосой вниз по корпусу — другой цвет или уже не одежда.
+  //    Рука или ремень сумки поперёк корпуса — не низ вещи: ниже снова идёт та же ткань.
+  let hem = 1 + (HEM_K[type] ?? 0.14), hemBy = 'pose';
+  if (hips && !profile) {
+    const half = sw * 0.3;
+    const stat = (t0, t1) => {
+      let n = 0, c = 0, r = 0, g = 0, b = 0, q = 0;
+      const ya = sh.y + ey.y * torso * t0, yb = sh.y + ey.y * torso * t1;
+      const y0 = Math.max(0, Math.floor(Math.min(ya, yb) - half)), y1 = Math.min(gh - 1, Math.ceil(Math.max(ya, yb) + half));
+      for (let y = y0; y <= y1; y++) for (let x = 0; x < gw; x++) {
+        const t = T(x, y);
+        if (t < t0 || t >= t1 || Math.abs(U(x, y)) > half) continue;
+        n++;
+        const i = y * gw + x;
+        if (!cl[i]) continue;
+        c++; r += sd[i * 4]; g += sd[i * 4 + 1]; b += sd[i * 4 + 2];
+        q += sd[i * 4] ** 2 + sd[i * 4 + 1] ** 2 + sd[i * 4 + 2] ** 2;
+      }
+      if (!c) return { n, c, cover: 0 };
+      const m = [r / c, g / c, b / c];
+      return { n, c, cover: n ? c / n : 0, m, sd: Math.sqrt(Math.max(0, q / c - (m[0] ** 2 + m[1] ** 2 + m[2] ** 2))) };
+    };
+    const ref = stat(0.2, 0.5);
+    if (ref.c >= 12) {
+      const thr = Math.max(55, ref.sd * 2.6), step = 0.04, t0 = 0.56;
+      // по каждой полосе: 1 — та же ткань, -1 — другая вещь или не одежда, 0 — полоса за краем снимка
+      const band = [];
+      for (let t = t0; t < 1.4; t += step) {
+        const st = stat(t, t + step);
+        if (st.n <= 3) band.push(0);
+        else band.push(st.cover >= 0.35 && Math.hypot(st.m[0] - ref.m[0], st.m[1] - ref.m[1], st.m[2] - ref.m[2]) <= thr ? 1 : -1);
+      }
+      for (let k = 0; k + 1 < band.length; k++) {
+        if (band[k] !== -1 || band[k + 1] !== -1) continue;
+        let again = false; // та же ткань появляется ниже (две полосы подряд) — значит, это было перекрытие
+        for (let j = k + 2; j + 1 < band.length; j++) if (band[j] === 1 && band[j + 1] === 1) { again = true; break; }
+        if (!again) { hem = t0 + k * step; hemBy = 'color'; break; }
+      }
+    }
+    hem = Math.min(1.4, Math.max(0.6, hem));
+    for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) if (cl[y * gw + x] && T(x, y) > hem) cl[y * gw + x] = 0;
+  }
+
+  // 4) рука, ремень сумки или прядь волос поверх корпуса закрывают ткань: вещь под ними цельная, закрашиваем.
+  //    Фон сюда не попадает (нужен класс «кожа/волосы/аксессуар»), вырез у шеи остаётся вырезом
+  //    (кожа, которая тянется вниз от верхнего края корпуса).
+  const N4 = (i, x) => [x > 0 ? i - 1 : -1, x < gw - 1 ? i + 1 : -1, i >= gw ? i - gw : -1, i < N - gw ? i + gw : -1];
+  const queue = new Int32Array(N);
+  let qh = 0, qt = 0;
+  const cand = new Uint8Array(N);
+  if (!profile) {
+    const tTop = (sw * 0.3) / torso, tBot = hem - 0.03, half = sw * 0.5;
+    const inside = (x, y) => { const t = T(x, y); return t >= tTop && t <= tBot && Math.abs(U(x, y)) <= half; };
+    const neck = new Uint8Array(N);
+    for (let i = 0; i < N; i++) {
+      if (!front[i]) continue;
+      const x = i % gw, y = (i - x) / gw, t = T(x, y);
+      if (t >= tTop && t < tTop + 2 / torso && Math.abs(U(x, y)) <= sw * 0.3) { neck[i] = 1; queue[qt++] = i; }
+    }
+    while (qh < qt) {
+      const i = queue[qh++], x = i % gw;
+      for (const j of N4(i, x)) {
+        if (j < 0 || !front[j] || neck[j]) continue;
+        const jx = j % gw;
+        if (inside(jx, (j - jx) / gw)) { neck[j] = 1; queue[qt++] = j; }
+      }
+    }
+    for (let i = 0; i < N; i++) {
+      if (!front[i] || neck[i]) continue;
+      const x = i % gw;
+      if (inside(x, (i - x) / gw)) cand[i] = 1;
+    }
+  }
+
+  // связная область от груди: рукава, воротник и капюшон остаются, отдельные вещи отпадают
+  const chest = { x: sh.x + ey.x * torso * 0.35, y: sh.y + ey.y * torso * 0.35 };
+  let seed = -1, best = Infinity;
+  const rad = Math.max(3, Math.round(Math.max(sw, torso * 0.4) * 0.35));
+  for (let y = Math.max(0, Math.round(chest.y - rad)); y <= Math.min(gh - 1, Math.round(chest.y + rad)); y++) {
+    for (let x = Math.max(0, Math.round(chest.x - rad)); x <= Math.min(gw - 1, Math.round(chest.x + rad)); x++) {
+      if (!cl[y * gw + x]) continue;
+      const d = (x - chest.x) ** 2 + (y - chest.y) ** 2;
+      if (d < best) { best = d; seed = y * gw + x; }
+    }
+  }
+  if (seed < 0) return null;
+  const keep = new Uint8Array(N), fill = new Uint8Array(N), seenCell = new Uint8Array(N);
+  let kept = 0, filled = 0;
+  qh = 0; qt = 0;
+  seenCell[seed] = 1; queue[qt++] = seed;
+  while (qh < qt) {
+    const i = queue[qh++], x = i % gw;
+    if (cl[i]) { keep[i] = 1; kept++; } else { fill[i] = 1; filled++; }
+    for (const j of N4(i, x)) if (j >= 0 && !seenCell[j] && (cl[j] || cand[j])) { seenCell[j] = 1; queue[qt++] = j; }
+  }
+  if (kept < N * 0.012) return null;
+  if (filled > kept * 0.6) return null; // «закрытого» больше, чем ткани — маске нельзя верить, пусть будет рисунок
+  if (filled) {
+    // Цвет заплатки — средний цвет ткани вокруг. Источник — только «чистая» ткань: клетки не ближе двух
+    // от края вещи (на самом краю цвет смешан с кожей или фоном). Сначала берём близкую ткань, для середины
+    // широкой заплатки — всё более дальнюю.
+    let solid = Uint8Array.from(keep);
+    for (let pass = 0; pass < 2; pass++) {
+      const next = new Uint8Array(N);
+      for (let i = 0; i < N; i++) {
+        if (!solid[i]) continue;
+        const x = i % gw;
+        next[i] = N4(i, x).every((j) => j >= 0 && solid[j]) ? 1 : 0;
+      }
+      solid = next;
+    }
+    // красим саму заплатку и узкую кайму ткани вокруг неё (там цвет смешан с рукой)
+    let paint = Uint8Array.from(fill);
+    for (let pass = 0; pass < 2; pass++) {
+      const next = Uint8Array.from(paint);
+      for (let i = 0; i < N; i++) {
+        if (paint[i] || !keep[i]) continue;
+        const x = i % gw;
+        if (N4(i, x).some((j) => j >= 0 && paint[j])) next[i] = 1;
+      }
+      paint = next;
+    }
+    const chan = (o) => { const f = new Float32Array(N); for (let i = 0; i < N; i++) if (solid[i]) f[i] = sd[i * 4 + o]; return f; };
+    const wgt = Float32Array.from(solid), cr = chan(0), cg = chan(1), cb = chan(2);
+    const col = new Float32Array(N * 3), has = new Uint8Array(N);
+    for (const r of [6, 18, 54, 160]) {
+      const W = boxSum(wgt, gw, gh, r), R = boxSum(cr, gw, gh, r), G = boxSum(cg, gw, gh, r), B = boxSum(cb, gw, gh, r);
+      let left = 0;
+      for (let i = 0; i < N; i++) {
+        if (!paint[i] || has[i]) continue;
+        if (W[i] >= 3) { has[i] = 1; col[i * 3] = R[i] / W[i]; col[i * 3 + 1] = G[i] / W[i]; col[i * 3 + 2] = B[i] / W[i]; } else left++;
+      }
+      if (!left) break;
+    }
+    const d = pix.data;
+    for (let y = 0; y < h; y++) {
+      const gy = Math.min(gh - 1, Math.floor(((y + 0.5) * gh) / h));
+      for (let x = 0; x < w; x++) {
+        const gi = gy * gw + Math.min(gw - 1, Math.floor(((x + 0.5) * gw) / w));
+        if (!paint[gi] || !has[gi]) continue;
+        const o = (y * w + x) * 4;
+        d[o] = col[gi * 3]; d[o + 1] = col[gi * 3 + 1]; d[o + 2] = col[gi * 3 + 2];
+      }
+    }
+  }
+
+  // 5) вещь без фона → на белый лист 768×1024
+  let a = new Float32Array(N), x0 = gw, y0 = gh, x1 = -1, y1 = -1;
+  for (let i = 0; i < N; i++) {
+    if (!keep[i] && !fill[i]) continue;
+    a[i] = 1;
+    const x = i % gw, y = (i - x) / gw;
+    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+  }
+  if (x1 < x0 || y1 < y0) return null;
+  a = boxBlur(a, gw, gh, 1);
+  const tex = document.createElement('canvas');
+  cutGarment(pix, a, gw, gh, tex);
+  const fx = w / gw, fy = h / gh;
+  const bxs = Math.max(0, (x0 - 1) * fx), bys = Math.max(0, (y0 - 1) * fy);
+  const bw = Math.min(w, (x1 + 2) * fx) - bxs, bh = Math.min(h, (y1 + 2) * fy) - bys;
+  if (bw < 150 || bh < 150) return null; // вещь на фото слишком мелкая — после увеличения будет мыло
+  const out = document.createElement('canvas'); out.width = 768; out.height = 1024;
+  const ox = out.getContext('2d');
+  ox.fillStyle = '#ffffff'; ox.fillRect(0, 0, 768, 1024);
+  ox.imageSmoothingQuality = 'high';
+  const s = Math.min(700 / bw, 940 / bh);
+  ox.drawImage(tex, bxs, bys, bw, bh, (768 - bw * s) / 2, (1024 - bh * s) / 2, bw * s, bh * s);
+  out.cut = { hem: Math.round(hem * 100) / 100, hemBy, filled, area: Math.round((kept / N) * 1000) / 1000, profile, scale: Math.round(s * 100) / 100 };
+  return out;
 }

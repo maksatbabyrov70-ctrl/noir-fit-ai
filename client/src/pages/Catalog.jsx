@@ -3,7 +3,7 @@ import { useApp } from '../lib/store.jsx';
 import { navigate, useLocation } from '../lib/router.jsx';
 import { get } from '../lib/api.js';
 import { ProductGrid } from '../components/ProductCard.jsx';
-import { Spinner, Empty, ColorDot, Breadcrumbs } from '../components/Ui.jsx';
+import { Spinner, Empty, ColorDot, Breadcrumbs, GridSkeleton } from '../components/Ui.jsx';
 import { IconFilter, IconClose, IconSearch } from '../components/Icons.jsx';
 
 const csv = (v) => (v ? v.split(',').filter(Boolean) : []);
@@ -160,7 +160,7 @@ export default function Catalog() {
         <aside className="only-desktop"><Filters query={query} setQuery={setQuery} /></aside>
         <div>
           {err && <div className="alert alert-error">{t('err.SERVER_ERROR')}</div>}
-          {!data && !err && <Spinner />}
+          {!data && !err && <GridSkeleton n={6} cols={3} />}
           {data && data.items.length === 0 && <Empty title={t('catalog.emptyTitle')} text={t('catalog.emptyText')} action={<button className="btn" onClick={() => setQuery(null)}>{t('catalog.reset')}</button>} />}
           {data && data.items.length > 0 && <ProductGrid items={data.items} cols={3} />}
           {data && <Pager page={data.page} pages={data.pages} onPage={(n) => setQuery({ page: String(n) })} />}

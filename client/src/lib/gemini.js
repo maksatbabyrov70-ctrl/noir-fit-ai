@@ -7,12 +7,15 @@
  * и уходит только в Google — в заголовке x-goog-api-key, не в адресе. В коде сайта ключей нет.
  * В полной версии ключ можно положить на сервер (GEMINI_API_KEY в .env) — тогда браузеру он не нужен.
  *
- * Один запрос generateContent: текст задания + фото человека + изображение вещи → готовая картинка.
+ * Один запрос: текст задания + фото человека + изображение вещи → готовая картинка.
+ * У Google два интерфейса: generateContent (прежний, поддерживается) и Interactions API (основной с июня 2026).
+ * Сайт сначала идёт в generateContent; если модель там недоступна — тот же запрос уходит в Interactions API.
  * Ошибки Google разбираются на понятные причины: ключ, оплата, страна, ограничение по сайтам, частота.
  */
 import { loadImage } from './tryon-engine.js';
 
 const API = 'https://generativelanguage.googleapis.com/v1beta/models/';
+const INTERACTIONS = 'https://generativelanguage.googleapis.com/v1beta/interactions';
 const KEY = 'noir_gemini_key';
 const MODEL = 'noir_gemini_model';
 
@@ -182,7 +185,7 @@ export function tryOnPrompt({ group, type, color = '', brand = '', name = '', dr
     "Preserve exactly the person's face and identity, hairstyle, skin tone, body shape and proportions, pose, camera angle, framing, background and lighting.",
     `Reproduce the ${kind} faithfully: color, fabric and texture, pattern, prints and logos, cut, neckline, sleeves and length, with a natural fit, realistic folds and shadows.`,
     drawing ? 'The second image is a flat illustration of the product: render it as a real item made of real materials.'
-      : 'The second image shows the product: use only the product itself and ignore its background or any model wearing it.',
+      : "The second image shows the product, possibly worn by a different person: take only the product itself. Never copy that person's face, hair, body, pose or the background of the second image.",
     KEEP[group] || KEEP.top,
     'Do not add text, watermarks, extra people or accessories that are not in the images. Return one image only.',
   ].join(' ');
@@ -203,6 +206,21 @@ function pickImage(json) {
   throw err('GEMINI_NOIMAGE', { detail: `${reason}${text ? `: ${text}` : ''}` });
 }
 
+/** То же для Interactions API: картинка лежит в шаге model_output (шаги thought — черновики) */
+function pickInteractionImage(json) {
+  const steps = (json && (json.steps || json.outputs)) || [];
+  let found = null, text = '';
+  for (const st of steps) {
+    if (st && st.type && st.type !== 'model_output') continue;
+    for (const c of (st && st.content) || []) {
+      if (c && c.type === 'image' && c.data) found = c;
+      else if (c && c.type === 'text' && c.text) text += ` ${c.text}`;
+    }
+  }
+  if (found) return `data:${found.mime_type || found.mimeType || 'image/png'};base64,${found.data}`;
+  throw err('GEMINI_NOIMAGE', { detail: `${(json && json.status) || 'NO_IMAGE'}${text ? `:${text.replace(/\s+/g, ' ').slice(0, 300)}` : ''}` });
+}
+
 /**
  * Примерка через Gemini.
  * person — кадр из personFrame(); garment — Blob изображения вещи (фото товара или рисунок).
@@ -214,41 +232,80 @@ export async function geminiTryOn({ key, person, garment, group, type, color, br
   // если выбранная модель недоступна ключу — пробуем другие (кроме дорогой Pro)
   const queue = [chosen, ...GEMINI_MODELS.map((m) => m.id).filter((id) => id !== chosen && id !== 'gemini-3-pro-image')];
   const garmentData = b64(await blobToDataUrl(garment));
+  const garmentMime = garment.type || 'image/jpeg';
+  const prompt = tryOnPrompt({ group, type, color, brand, name, drawing });
   const parts = [
     { text: 'First image — the customer:' },
     { inline_data: { mime_type: 'image/jpeg', data: person.data } },
     { text: 'Second image — the product to try on:' },
-    { inline_data: { mime_type: (garment.type || 'image/jpeg'), data: garmentData } },
-    { text: tryOnPrompt({ group, type, color, brand, name, drawing }) },
+    { inline_data: { mime_type: garmentMime, data: garmentData } },
+    { text: prompt },
   ];
+  const headers = { 'Content-Type': 'application/json', 'x-goog-api-key': key };
   const t0 = Date.now();
+  const done = async (dataUrl, label) => {
+    const out = await toJpeg(dataUrl);
+    const before = await fitBefore(person.preview, out.w, out.h);
+    return { image: out.image, before, model: label, space: 'Google Gemini', seconds: Math.round((Date.now() - t0) / 1000), provider: 'gemini' };
+  };
+  // настройки картинки в generateContent: поле менялось между версиями API — идём от нового к самому простому
+  const configs = [
+    { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: person.aspect } },
+    { responseModalities: ['IMAGE'], responseFormat: { image: { aspectRatio: person.aspect } } },
+    { responseModalities: ['TEXT', 'IMAGE'] },
+  ];
+  const CONFIG_RE = /image_?config|aspect_?ratio|response_?modalit|response_?format|unknown name|invalid json payload/i;
   let last = null;
   for (const id of queue) {
     const m = geminiModel(id);
     const label = `Gemini · ${m.name}`;
     const base = { model: label, provider: 'gemini', expected: m.expect, startedAt: t0 };
     onStatus({ ...base, stage: 'connect' });
-    let config = { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: person.aspect } };
-    for (let attempt = 0; attempt < 2; attempt++) {
+    let ci = 0, empty = 0;
+    for (let attempt = 0; attempt < 5; attempt++) {
       onStatus({ ...base, stage: 'generating', genAt: Date.now() });
       const res = await call(`${API}${encodeURIComponent(id)}:generateContent`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-        body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: config }),
+        method: 'POST', headers,
+        body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: configs[ci] }),
       }, { signal, timeoutMs });
       if (res.ok) {
-        const out = await toJpeg(pickImage(res.json));
+        let img;
+        try { img = pickImage(res.json); } catch (e) {
+          // картинки нет (фильтр, сбой): один повтор — чаще всего со второго раза получается
+          last = e;
+          if (++empty < 2) continue;
+          break;
+        }
         onStatus({ ...base, stage: 'download', progress: 1 });
-        const before = await fitBefore(person.preview, out.w, out.h);
-        return { image: out.image, before, model: label, space: 'Google Gemini', seconds: Math.round((Date.now() - t0) / 1000), provider: 'gemini' };
+        return done(img, label);
       }
       last = geminiError(res);
-      // поле настроек изображения изменилось в API — повторяем с самым простым запросом
-      if (attempt === 0 && last.code === 'GEMINI_FAILED' && /image_?config|aspect_?ratio|response_?modalit/i.test(last.detail || '')) {
-        config = { responseModalities: ['TEXT', 'IMAGE'] };
-        continue;
-      }
+      if (last.code === 'GEMINI_FAILED' && CONFIG_RE.test(last.detail || '') && ci < configs.length - 1) { ci++; continue; }
       break;
+    }
+    if (last.code === 'GEMINI_MODEL') {
+      // в generateContent модели нет — тот же запрос через Interactions API
+      const res = await call(INTERACTIONS, {
+        method: 'POST', headers,
+        body: JSON.stringify({
+          model: id,
+          input: [
+            { type: 'text', text: 'First image — the customer:' },
+            { type: 'image', mime_type: 'image/jpeg', data: person.data },
+            { type: 'text', text: 'Second image — the product to try on:' },
+            { type: 'image', mime_type: garmentMime, data: garmentData },
+            { type: 'text', text: prompt },
+          ],
+          response_format: { type: 'image', aspect_ratio: person.aspect },
+        }),
+      }, { signal, timeoutMs });
+      if (res.ok) {
+        const img = pickInteractionImage(res.json);
+        onStatus({ ...base, stage: 'download', progress: 1 });
+        return done(img, label);
+      }
+      const e2 = geminiError(res);
+      if (e2.code !== 'GEMINI_MODEL' && e2.code !== 'GEMINI_FAILED') last = e2; // ключ, оплата, страна — причина важнее «модель не найдена»
     }
     if (last.code !== 'GEMINI_MODEL') throw last;
     onStatus({ stage: 'next', model: label });

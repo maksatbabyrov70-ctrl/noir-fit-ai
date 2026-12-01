@@ -12,6 +12,7 @@ import { garmentForAi } from '../lib/tryon-engine.js';
 import AiProgress, { Compare, useAiGenerate, useVtonError, AiError } from './AiProgress.jsx';
 import { TryOnCatalog } from './TryOnCatalog.jsx';
 import { useLiveAI, LiveLayer, LiveSettings, LiveButton, useGarmentDrop, DropPill, useAiLook, AiLookLayer } from './LiveAI.jsx';
+import { useShutter, ShutterLayer } from './Shutter.jsx';
 
 /**
  * Плавающее окно виртуальной примерки поверх страницы товара (в стиле Try-On окна интернет-магазинов).
@@ -46,6 +47,7 @@ export default function TryOnWidget({ product: pageProduct, color: pageColor, on
   const color = (picked && picked.color) || pageColor;
   const liveAI = useLiveAI({ engineRef: engine, facing: 'user' });
   const aiLook = useAiLook({ engineRef: engine });
+  const shutter = useShutter(engine); // поза и отсчёт 3-2-1 перед снимком для нейросети
   useEffect(() => { aiLook.stop(); }, [product.id, color.id, custom]); // AI-образ — только для своей вещи
   const garmentNow = () => (custom ? { custom } : { product, color });
   const dropZone = useGarmentDrop({ onProduct: (p, c) => { setCustom(null); setPicked({ product: p, color: c }); }, onCustom: (g) => setCustom(g) });
@@ -115,9 +117,10 @@ export default function TryOnWidget({ product: pageProduct, color: pageColor, on
 
   // AI-фото: снимок с камеры → генеративная нейросеть переодевает (FASHN на сервере или бесплатные модели)
   const genAi = async () => {
-    if (!engine.current || !cam.ok || aiBusy || gen.busy) return;
+    if (!engine.current || !cam.ok || aiBusy || gen.busy || shutter.busy) return;
     const serverAi = !!meta?.features?.ai;
     if (!serverAi && !custom && !aiSupports(product)) { toast(t('vton.onlyTops'), 'error'); return; }
+    if (!(await shutter.arm()) || !engine.current) return;
     const facing = engine.current.facing;
     const personImage = engine.current.rawFrame();
     if (serverAi) {
@@ -141,6 +144,14 @@ export default function TryOnWidget({ product: pageProduct, color: pageColor, on
       } catch { /* показываем и без сохранения */ }
     }
     setShot({ ...saved, ...r, kind: 'ai', facing });
+  };
+
+  // бесплатный AI-образ: тот же снимок для нейросети — тоже с позой и отсчётом
+  const freeLook = async () => {
+    const g = garmentNow();
+    const grp = GROUP[g.custom ? g.custom.type : g.product.type] || 'top';
+    if (grp !== 'top' && grp !== 'dress') { aiLook.start(g, { onPhoto: genAi }); return; }
+    if (await shutter.arm()) aiLook.start(g, { onPhoto: genAi });
   };
 
   // режим «по фото» (AI-генерация по своему фото) — на весь экран
@@ -188,14 +199,15 @@ export default function TryOnWidget({ product: pageProduct, color: pageColor, on
           )}
           {cam.ok && <span className="tow-time">{mm}:{ss}</span>}
           {cam.ok && !liveAI.live && !aiLook.look && <LiveButton className="tow-live" ai={liveAI} look={aiLook} garment={garmentNow} />}
-          {!liveAI.live && <AiLookLayer look={aiLook} ai={liveAI} garment={garmentNow} />}
+          {!liveAI.live && <AiLookLayer look={aiLook} ai={liveAI} garment={garmentNow} onRedo={freeLook} />}
+          <ShutterLayer shutter={shutter} />
           {cam.ok && <DropPill drop={dropZone} />}
           {revealed && hint && !liveAI.live && !aiLook.look && <span className="tow-hint">{hint}</span>}
           <div className="tow-side">
             <button onClick={() => setMode(mode === 'big' ? 'normal' : 'big')} aria-label={t('tow.expand')} title={t('tow.expand')}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><path d={mode === 'big' ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5' : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'} /></svg>
             </button>
-            {!liveAI.live && <button onClick={genAi} className="tow-ai" aria-label={t('tow.ai')} title={t('tow.ai')} disabled={aiBusy || gen.busy || !cam.ok}><IconSpark size={18} /></button>}
+            {!liveAI.live && <button onClick={genAi} className="tow-ai" aria-label={t('tow.ai')} title={t('tow.ai')} disabled={aiBusy || gen.busy || shutter.busy || !cam.ok}><IconSpark size={18} /></button>}
             <button onClick={toPhoto} aria-label={t('photo.toPhoto')} title={t('photo.toPhoto')}><IconImage size={18} /></button>
             <button onClick={() => setShelf(!shelf)} className={shelf ? 'on' : ''} aria-label={t('tow.shelf')} title={t('tow.shelf')} aria-pressed={shelf}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M8 4h8l4 4-3 2v10H7V10L4 8l4-4Z" /></svg>
@@ -226,6 +238,6 @@ export default function TryOnWidget({ product: pageProduct, color: pageColor, on
         </div>
       )}
       {qr && <QrModal product={product} colorId={color.id} onClose={() => setQr(false)} />}
-      <LiveSettings ai={liveAI} onReady={() => { aiLook.stop(); liveAI.start(garmentNow()); }} onFree={() => aiLook.start(garmentNow(), { onPhoto: genAi })} />
+      <LiveSettings ai={liveAI} onReady={() => { aiLook.stop(); liveAI.start(garmentNow()); }} onFree={freeLook} />
     </div>, document.body);
 }

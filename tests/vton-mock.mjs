@@ -207,7 +207,7 @@ const uploads = () => lite.log.filter((x) => x.upload);
 await plan({}); setLite({});
 await p.click('.pp-step .btn-ai');
 await p.waitForSelector('.ai-progress .ai-bar', { timeout: 8000 });
-await p.waitForTimeout(300);
+await p.waitForFunction(() => /IDM-VTON/.test((document.querySelector('.ai-progress') || {}).textContent || ''), null, { timeout: 8000 });
 const prog = await p.textContent('.ai-progress');
 await p.screenshot({ path: `${OUT}/03-progress.png` });
 ok(/IDM-VTON/.test(prog) && /Hugging Face/.test(prog) && (await p.locator('.ai-cancel').count()) === 1, `экран ожидания: модель, куда ушло фото, кнопка «Отменить» («${prog.replace(/\s+/g, ' ').slice(0, 90)}…»)`);
