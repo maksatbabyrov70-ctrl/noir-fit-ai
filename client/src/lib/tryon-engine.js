@@ -305,6 +305,9 @@ function segmentStill(seg, canvas) {
   });
 }
 
+// камера даёт около 30 кадров в секунду: чаще обрабатывать незачем (29 мс — с запасом на неровный такт экрана)
+const FRAME_MS = 29;
+
 const mpPromises = {};
 /** mode: 'VIDEO' — живая камера (следит за человеком между кадрами), 'IMAGE' — отдельное фото */
 async function loadMediaPipe(mode = 'VIDEO') {
@@ -335,6 +338,36 @@ async function loadMediaPipe(mode = 'VIDEO') {
     throw new CameraError(lastErr && /fetch|network|import/i.test(String(lastErr)) ? 'MODEL_NETWORK' : 'MODEL_FAILED');
   })();
   return mpPromises[mode];
+}
+
+let preloadStarted = false;
+/**
+ * Телефон открыл примерочную по QR: пока человек смотрит карточку вещи, заранее скачиваем в кеш браузера
+ * движок MediaPipe и нейросеть позы. К нажатию «Примерить в камере» файлы уже на телефоне, и камера «оживает» быстрее.
+ * Это только загрузка файлов (без запуска нейросети — страница не подтормаживает). При включённой экономии трафика
+ * и на очень медленной сети ничего не делаем. Вторая нейросеть (одежда, около 16 МБ) грузится уже в камере.
+ */
+export function preloadTryOn() {
+  try {
+    if (preloadStarted || typeof window === 'undefined' || window.__NOIR_TEST_LANDMARKER || !window.isSecureContext) return false;
+    const net = navigator.connection || {};
+    if (net.saveData || /(^|-)2g$/.test(net.effectiveType || '')) return false;
+    preloadStarted = true;
+    const grab = (u) => fetch(u, { mode: 'cors', credentials: 'omit' }).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.arrayBuffer(); });
+    grab(phoneLike() ? MODEL_URL : MODEL_FULL_URL).catch(() => {});
+    // та же очередь версий движка, что и при настоящем запуске: берём первую, которая отвечает
+    (async () => {
+      for (const v of MP_VERSIONS) {
+        const base = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${v}`;
+        try {
+          await grab(`${base}/vision_bundle.mjs`);
+          await Promise.all([grab(`${base}/wasm/vision_wasm_internal.js`), grab(`${base}/wasm/vision_wasm_internal.wasm`)]);
+          return;
+        } catch { /* следующая версия */ }
+      }
+    })();
+    return true;
+  } catch { return false; }
 }
 
 const segPromises = {};
@@ -440,6 +473,7 @@ export class TryOnEngine {
         // а точный вид даёт AI Live / AI-фото
         this.photoBox = null; this.fabric = centerTone(img) || tone;
       } else { this.photoBox = this.garment.box; this.photoTone = tone; }
+      this.rev = (this.rev || 0) + 1;
       return;
     }
     this.photoBox = null;
@@ -449,12 +483,13 @@ export class TryOnEngine {
     const w = (img.naturalWidth || 400) * k, h = (img.naturalHeight || 500) * k;
     c.getContext('2d').drawImage(img, (800 - w) / 2, (1000 - h) / 2, w, h);
     this.garment = c;
+    this.rev = (this.rev || 0) + 1;
   }
 
   /** Геометрия «cover» видео внутри холста */
   layout() {
     const c = this.canvas, v = this.video;
-    const dpr = Math.min(this.maxDpr || 1.25, window.devicePixelRatio || 1);
+    const dpr = Math.min(this.maxDpr || 1.25, this.qDpr || 9, window.devicePixelRatio || 1);
     const w = Math.round(c.clientWidth * dpr), h = Math.round(c.clientHeight * dpr);
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
     const vw = v.videoWidth || 1, vh = v.videoHeight || 1;
@@ -485,16 +520,41 @@ export class TryOnEngine {
     this.raf = requestAnimationFrame(() => this.loop());
     const v = this.video;
     if (v.readyState < 2) return;
-    this.tick = (this.tick || 0) + 1;
     const g = this.layout();
     if (!g.w || !g.h) return; // холст скрыт (смена режима) — рисовать некуда
+    const t0 = performance.now();
+    this.ticks = (this.ticks || 0) + 1; // такты экрана: по ним видно, успевает ли телефон
+    // Экран обновляется 60–120 раз в секунду, а камера даёт около 30 кадров. Пока нового кадра нет, картинка вышла бы
+    // той же самой, поэтому заново её не считаем — раньше каждый кадр камеры обрабатывался 2–4 раза подряд.
+    // Вне очереди рисуем, если что-то изменилось (вещь, режим, размер холста) или кадров нет дольше четверти секунды.
+    const sig = `${g.w}x${g.h}|${g.mirror}|${this.rev || 0}|${this.fit}|${this.showSkeleton}|${this.showSilhouette}`;
+    const since = t0 - (this.drawAt || 0);
+    // Новый кадр узнаём по «времени видео». Если оно стоит, хотя видео идёт (камера замерла или браузер его не двигает),
+    // через 0,4 с перестаём на него смотреть и просто держим 30 расчётов в секунду — как только время пошло, возвращаемся.
+    const moved = v.currentTime !== this.drawTs;
+    if (moved) { this.stuckAt = 0; this.noClock = false; } else if (!v.paused && !v.ended) {
+      this.stuckAt = this.stuckAt || t0;
+      if (t0 - this.stuckAt > 400) this.noClock = true;
+    }
+    const due = since >= FRAME_MS && (moved || this.noClock);
+    if (!due && sig === this.drawSig && since < 250) { this.second(t0, null); return; }
+    this.drawTs = v.currentTime; this.drawSig = sig; this.drawAt = t0;
+    this.tick = (this.tick || 0) + 1;
     const ctx = this.ctx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, g.w, g.h);
     this.drawVideoSpace(ctx, v, g);
 
     let status = { tracking: false };
-    if (this.landmarker && v.currentTime !== this.lastTs) {
+    // на слабом телефоне нейросеть позы работает через кадр, а нейросеть одежды — в кадрах между ними
+    const pe = this.poseEvery || 1;
+    const poseTick = pe < 2 || this.tick % pe === 0;
+    const newFrame = v.currentTime !== this.lastTs || this.noClock;
+    if (this.landmarker && newFrame && !poseTick && this.segmenter && this.smooth) {
+      this.segFrame = (this.segFrame || 0) + 1;
+      if (this.segFrame % Math.max(1, Math.round((this.segEvery || 2) / 2)) === 0) this.runSeg(v, false);
+    }
+    if (this.landmarker && newFrame && poseTick) {
       this.lastTs = v.currentTime;
       let res;
       try { res = this.landmarker.detectForVideo(this.poseFrame(v), performance.now()); } catch { res = null; }
@@ -507,8 +567,10 @@ export class TryOnEngine {
       if (lm) {
         this.smooth = this.smooth ? lm.map((p, i) => ({ x: this.smooth[i].x * 0.4 + p.x * 0.6, y: this.smooth[i].y * 0.4 + p.y * 0.6, visibility: p.visibility })) : lm;
         this.lastPose = performance.now();
-        this.segFrame = (this.segFrame || 0) + 1;
-        if (this.segmenter && this.segFrame % (this.segEvery || 2) === 0) this.runSeg(v, false);
+        if (pe < 2) {
+          this.segFrame = (this.segFrame || 0) + 1;
+          if (this.segmenter && this.segFrame % (this.segEvery || 2) === 0) this.runSeg(v, false);
+        }
       } else if (this.lastPose && performance.now() - this.lastPose > 400) { this.smooth = null; this.maskAt = 0; }
     }
     if (this.smooth) {
@@ -521,7 +583,55 @@ export class TryOnEngine {
 
     this.frames++;
     const now = performance.now();
-    if (now - this.fpsAt > 1000) { this.fps = Math.round((this.frames * 1000) / (now - this.fpsAt)); this.frames = 0; this.fpsAt = now; this.onStatus({ ...status, fps: this.fps }); }
+    this.work = (this.work || 0) + (now - t0);
+    this.second(now, status);
+  }
+
+  /** Раз в секунду: сколько кадров обработано, насколько занят телефон — и регулятор нагрузки */
+  second(now, status) {
+    if (status) this.lastStatus = status;
+    const dt = now - this.fpsAt;
+    if (dt <= 1000) return;
+    this.fps = Math.round((this.frames * 1000) / dt);       // обработано кадров камеры в секунду — это число видит человек
+    this.tps = Math.round(((this.ticks || 0) * 1000) / dt); // тактов экрана в секунду: мало — телефон не успевает
+    this.busy = Math.min(1, (this.work || 0) / dt);         // доля времени, занятая примеркой
+    this.frames = 0; this.ticks = 0; this.work = 0; this.fpsAt = now;
+    const st = this.lastStatus || { tracking: false };
+    this.govern(now, st.tracking);
+    this.onStatus({ ...st, fps: this.fps, lite: this.q ? this.q.level : 0 });
+  }
+
+  /**
+   * Регулятор нагрузки. Раз в секунду смотрит, успевает ли телефон: сколько тактов экрана прошло (tps)
+   * и какую долю времени заняла примерка (busy).
+   * Не успевает (меньше 18 тактов) две секунды подряд — ступень вниз: перекраска считается в меньшем разрешении,
+   * нейросети позы и одежды работают реже, размытие отключается. Успевает, но занят почти всё время (больше 90%) —
+   * только первая, самая мягкая ступень: телефон меньше греется, а кнопки отзываются сразу.
+   * Запас по скорости держится долго — ступень вверх.
+   * Картинка с камеры остаётся чёткой: уменьшается только расчёт вещи, а её края и так мягкие.
+   */
+  govern(now, tracking) {
+    if (this.fullRes || this.autoQuality === false) return;
+    if (typeof window !== 'undefined' && window.__NOIR_TEST_LANDMARKER && !window.__NOIR_TEST_GOVERNOR) return; // в проверках картинка должна быть одной и той же
+    const q = this.q || (this.q = { level: 0, low: 0, high: 0, at: now, ups: 0 });
+    if ((typeof document !== 'undefined' && document.hidden) || !tracking) { q.low = 0; q.high = 0; return; }
+    const tps = this.tps == null ? this.fps : this.tps, busy = this.busy || 0;
+    const slow = tps < 18 || (q.level === 0 && busy > 0.9);
+    const spare = tps >= 28 && busy < 0.45;
+    if (slow) { q.low += 1; q.high = 0; } else if (spare) { q.high += 1; q.low = 0; } else { q.low = 0; q.high = 0; }
+    if (q.low >= 2 && q.level < 3) { q.level += 1; q.low = 0; q.at = now; this.applyQuality(); }
+    else if (q.high >= 8 && q.level > 0 && q.ups < 2 && now - q.at > 12000) { q.level -= 1; q.high = 0; q.ups += 1; q.at = now; this.applyQuality(); }
+  }
+
+  applyQuality() {
+    const lv = this.q ? this.q.level : 0;
+    this.qScale = [1, 0.78, 0.6, 0.48][lv];
+    this.qDpr = [9, 9, 1, 0.85][lv];
+    this.poseEvery = lv >= 2 ? 2 : 1;
+    this.segMin = [2, 3, 4, 6][lv];
+    this.lite = lv >= 1;
+    this.tinyCache = null;
+    this.rev = (this.rev || 0) + 1;
   }
 
   /** Маска фигуры: белый с прозрачностью = уверенность модели (мягкие края) */
@@ -656,10 +766,11 @@ export class TryOnEngine {
     const long = sampleArm.length ? Math.max(...sampleArm) > 0.5 : defLong;
     const tone = averageTone(texTorso) || averageTone(tex) || this.fabric || '#777777';
     this.aiLook = { texTorso, texArms, src: src0, bottomK, tone, long, w, h, at: performance.now() };
+    this.rev = (this.rev || 0) + 1;
     return { long, tone };
   }
 
-  clearAiLook() { this.aiLook = null; }
+  clearAiLook() { this.aiLook = null; this.rev = (this.rev || 0) + 1; }
 
   drawAiLook(P, g) {
     const look = this.aiLook;
@@ -721,7 +832,7 @@ export class TryOnEngine {
     const add = (p, v, k) => ({ x: p.x + v.x * k, y: p.y + v.y * k });
     const lerp = (p, q, k) => ({ x: p.x + (q.x - p.x) * k, y: p.y + (q.y - p.y) * k });
     const grp = this.group;
-    const fitMode = this.fit !== false && this.maskAt && performance.now() - this.maskAt < 400 && ['top', 'pants', 'shorts'].includes(grp);
+    const fitMode = this.fit !== false && this.maskAt && performance.now() - this.maskAt < (this.poseEvery > 1 ? 800 : 400) && ['top', 'pants', 'shorts'].includes(grp);
     this.lastFitted = !!fitMode;
     const [lctx, sctx] = fitMode ? this.layers(g) : [this.ctx, null];
     if (fitMode) { lctx.setTransform(1, 0, 0, 1, 0, 0); lctx.clearRect(0, 0, g.w, g.h); }
@@ -825,7 +936,7 @@ export class TryOnEngine {
       this.place(lctx, an.a, an.b, add(A, n, -raise), add(B, n, -raise), an.end, len, fitMode ? 2 : an.loose, fitMode ? 1 : 0.97);
     } else if (grp === 'shoes') {
       // «по фигуре»: настоящие ступни из силуэта перекрашиваются в цвет модели — точная форма, перспектива и свет
-      const maskFresh = this.fit !== false && this.maskAt && performance.now() - this.maskAt < 400;
+      const maskFresh = this.fit !== false && this.maskAt && performance.now() - this.maskAt < (this.poseEvery > 1 ? 800 : 400);
       if (maskFresh) {
         const drawn = this.drawShoesFit(P, g);
         this.lastFitted = drawn > 0;
@@ -841,7 +952,7 @@ export class TryOnEngine {
         const ctx = this.ctx;
         ctx.save();
         ctx.translate((H.x + T.x) / 2, (H.y + T.y) / 2 + len * 0.12);
-        ctx.save(); ctx.fillStyle = 'rgba(0,0,0,.28)'; ctx.filter = `blur(${Math.max(3, len * 0.08)}px)`; ctx.beginPath(); ctx.ellipse(0, len * 0.32, len * 0.72, len * 0.13, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+        ctx.save(); ctx.fillStyle = 'rgba(0,0,0,.28)'; ctx.filter = this.lite ? 'none' : `blur(${Math.max(3, len * 0.08)}px)`; if (this.lite) ctx.globalAlpha = 0.5; ctx.beginPath(); ctx.ellipse(0, len * 0.32, len * 0.72, len * 0.13, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
         ctx.rotate(flip ? ang + Math.PI : ang);
         if (flip) ctx.scale(-1, 1);
         const sc = (len * 1.42) / 326;
@@ -881,7 +992,7 @@ export class TryOnEngine {
     return this.finishFit(fitMode, g, lctx, sctx, hint, 0.3);
   }
 
-  segFresh() { return this.fit !== false && !!this.segAt && performance.now() - this.segAt < 700; }
+  segFresh() { return this.fit !== false && !!this.segAt && performance.now() - this.segAt < (this.poseEvery > 1 ? 1100 : 700); }
 
   /** Запуск нейросети одежды на уменьшенном кадре (быстрее); частота подстраивается под скорость телефона */
   runSeg(src, still = false) {
@@ -901,7 +1012,8 @@ export class TryOnEngine {
       else this.segmenter.segmentForVideo(c, (this.segTs = Math.max((this.segTs || 0) + 1, performance.now())), handle);
     } catch { /* кадр пропущен */ }
     const ms = performance.now() - t0;
-    this.segEvery = Math.max(2, Math.min(5, Math.round(ms / 12)));
+    const lo = this.segMin || 2;
+    this.segEvery = Math.max(lo, Math.min(Math.max(5, lo), Math.round(ms / 12)));
   }
 
   /** Включить нейросеть одежды: сначала GPU, при неудаче — CPU */
@@ -1013,7 +1125,7 @@ export class TryOnEngine {
     z.fillStyle = '#fff'; z.strokeStyle = '#fff'; z.lineCap = 'round'; z.lineJoin = 'round';
     drawZone(z);
     if (cutBoth) { z.globalCompositeOperation = 'destination-out'; cutBoth(z); z.globalCompositeOperation = 'source-over'; }
-    const bodyFresh = this.maskAt && (this.fullRes || performance.now() - this.maskAt < 400);
+    const bodyFresh = this.maskAt && (this.fullRes || performance.now() - this.maskAt < (this.poseEvery > 1 ? 800 : 400));
     const part = (key, maskC, cut) => {
       const [c, x] = mk(key);
       x.drawImage(zc, 0, 0);
@@ -1194,7 +1306,8 @@ export class TryOnEngine {
   /** Перекраска считается в уменьшенном размере (на телефоне в 4 раза меньше пикселей) и растягивается на экран */
   scaled(P, g) {
     const px = g.w * g.h;
-    const k = this.fullRes ? 1 : px > 900000 ? 0.5 : px > 450000 ? 0.7 : 1;
+    let k = this.fullRes ? 1 : px > 900000 ? 0.5 : px > 450000 ? 0.7 : 1;
+    if (!this.fullRes && this.qScale && this.qScale < 1) k = Math.min(1, Math.max(k * this.qScale, 180 / Math.max(1, g.w)));
     this.outSize = { w: g.w, h: g.h };
     if (k === 1) return { k, P, g };
     const gs = { ...g, w: Math.round(g.w * k), h: Math.round(g.h * k), dx: g.dx * k, dy: g.dy * k, s: g.s * k };
@@ -1519,7 +1632,7 @@ export class TryOnEngine {
       // 1) обрезаем одежду по силуэту тела — она «прилегает» к фигуре
       lctx.save();
       lctx.globalCompositeOperation = 'destination-in';
-      lctx.filter = 'blur(2px)';
+      lctx.filter = this.lite ? 'none' : 'blur(2px)';
       this.drawVideoSpace(lctx, this.maskCanvas, g);
       lctx.restore();
       // 2) переносим свет и складки с реального кадра на ткань

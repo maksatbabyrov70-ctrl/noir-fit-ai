@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useApp } from '../lib/store.jsx';
 import { Modal } from './Ui.jsx';
 import { freeTryOn, checkModels, hfToken, vtonModelsFor } from '../lib/vton.js';
-import { geminiKey, geminiModel, GEMINI_MODELS, checkGeminiKey } from '../lib/gemini.js';
+import { geminiKey, geminiModel, geminiCost, GEMINI_MODELS, GEMINI_SIZES, checkGeminiKey } from '../lib/gemini.js';
 
 /** Подключён ли свой ключ Gemini (обновляется сразу после сохранения или удаления ключа) */
 export function useGeminiOn() {
@@ -291,31 +291,33 @@ export function HfTokenModal({ open, onClose }) {
   );
 }
 
-const MODEL_NOTE = { 'gemini-nano-banana-2.1': 'gemini.m.nb21', 'gemini-3-pro-image': 'gemini.m.pro', 'gemini-2.5-flash-image': 'gemini.m.flash' };
+const MODEL_NOTE = { 'gemini-nano-banana-2.1': 'gemini.m.nb21', 'gemini-3-pro-image': 'gemini.m.pro', 'gemini-3.1-flash-image': 'gemini.m.flash2' };
 
 /**
- * Свой ключ Google Gemini: мощнее бесплатных моделей и без дневного лимита, но платно (≈ $0.04 за фото).
+ * Свой ключ Google Gemini: мощнее бесплатных моделей и без дневного лимита, но платно (≈ $0.05–0.06 за фото у Nano Banana 2.1).
  * Ключ проверяется бесплатным запросом и хранится только в этом браузере.
  */
 export function GeminiKeyModal({ open, onClose }) {
   const { t, toast, errText } = useApp();
   const [v, setV] = useState('');
   const [model, setModel] = useState(geminiKey.model());
+  const [size, setSize] = useState(geminiKey.size());
   const [state, setState] = useState(null); // null | 'checking' | { error, detail }
-  useEffect(() => { if (open) { setV(geminiKey.get()); setModel(geminiKey.model()); setState(null); } }, [open]);
+  useEffect(() => { if (open) { setV(geminiKey.get()); setModel(geminiKey.model()); setSize(geminiKey.size()); setState(null); } }, [open]);
   const save = async (e) => {
     e.preventDefault();
     const key = v.trim();
     if (!geminiKey.valid(key)) { setState({ error: t('gemini.bad') }); return; }
     setState('checking');
     let note = 'gemini.saved';
-    try { await checkGeminiKey(key, model); } catch (x) {
+    try { const r = await checkGeminiKey(key, model); if (!r.listed) note = 'gemini.savedNoModel'; } catch (x) {
       // неверный ключ, страна или ограничение по сайтам — сразу говорим; сбой сети — сохраняем, проверится при генерации
       if (['GEMINI_KEY', 'GEMINI_REGION', 'GEMINI_REFERRER'].includes(x.code)) { setState({ error: errText(x), detail: x.detail }); return; }
       note = 'gemini.savedUnchecked';
     }
     geminiKey.set(key);
     geminiKey.setModel(model);
+    geminiKey.setSize(size);
     toast(t(note), 'ok');
     onClose();
   };
@@ -332,7 +334,7 @@ export function GeminiKeyModal({ open, onClose }) {
         <form onSubmit={save}>
           <label className="field">
             <span className="field-label">{t('gemini.label')}</span>
-            <input className="input" type="password" value={v} onChange={(x) => { setV(x.target.value); setState(null); }} placeholder="AIza…" autoComplete="off" spellCheck="false" />
+            <input className="input" type="password" value={v} onChange={(x) => { setV(x.target.value); setState(null); }} placeholder="••••••••" autoComplete="off" spellCheck="false" />
           </label>
           <fieldset className="gemini-models">
             <legend className="field-label">{t('gemini.model')}</legend>
@@ -340,7 +342,16 @@ export function GeminiKeyModal({ open, onClose }) {
               <label key={m.id} className={`gemini-model${model === m.id ? ' on' : ''}`}>
                 <input type="radio" name="gemini-model" value={m.id} checked={model === m.id} onChange={() => setModel(m.id)} />
                 <span><b>{m.name}</b><small>{t(MODEL_NOTE[m.id])}</small></span>
-                <em>≈ ${m.price}</em>
+                <em>≈ ${geminiCost(m.id, size)}</em>
+              </label>
+            ))}
+          </fieldset>
+          <fieldset className="gemini-models gemini-sizes">
+            <legend className="field-label">{t('gemini.size')}</legend>
+            {GEMINI_SIZES.map((z) => (
+              <label key={z} className={`gemini-model${size === z ? ' on' : ''}`}>
+                <input type="radio" name="gemini-size" value={z} checked={size === z} onChange={() => setSize(z)} />
+                <span><b>{z}</b><small>{t(`gemini.size.${z}`)}</small></span>
               </label>
             ))}
           </fieldset>
@@ -359,5 +370,5 @@ export function GeminiKeyModal({ open, onClose }) {
 /** Подпись под кнопкой генерации: какая нейросеть будет работать */
 export function geminiNote(t) {
   const m = geminiModel(geminiKey.model());
-  return t('gemini.genNote', { m: m.name, p: m.price });
+  return t('gemini.genNote', { m: m.name, p: geminiCost(), z: geminiKey.size() });
 }

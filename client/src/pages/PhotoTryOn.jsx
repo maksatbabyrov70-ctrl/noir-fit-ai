@@ -4,7 +4,7 @@ import { Link, navigate } from '../lib/router.jsx';
 import { post, fileToDataUrl } from '../lib/api.js';
 import { media } from '../lib/format.js';
 import { vtonSupports, hfToken, garmentInput } from '../lib/vton.js';
-import { geminiKey, geminiModel } from '../lib/gemini.js';
+import { geminiCost } from '../lib/gemini.js';
 import AiProgress, { Compare, useAiGenerate, AiStatus, HfTokenModal, useVtonError, AiError, GeminiKeyModal, useGeminiOn, geminiNote, reasonKey } from '../components/AiProgress.jsx';
 import { TryOnCatalog, TryOnProduct, ModeSwitch } from '../components/TryOnCatalog.jsx';
 import { GROUP, loadImage, garmentSource, garmentPreview, fitOnPhoto, garmentForAi } from '../lib/tryon-engine.js';
@@ -66,7 +66,7 @@ export function AiResult({ result, product, onClose, onBuy, children }) {
         {ai && result.notice && <p className="small res-notice">{t('gemini.fellBack', { why: t(reasonKey(result.notice.code)) })}</p>}
         {better && (
           <p className="small res-better">
-            {t('res.better', { p: geminiModel(geminiKey.model()).price })}{' '}
+            {t('res.better', { p: geminiCost() })}{' '}
             <button type="button" className="res-better-btn" onClick={() => setGemOpen(true)}>{t('gemini.connectShort')}</button>
           </p>
         )}

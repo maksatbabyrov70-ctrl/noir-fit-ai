@@ -3,7 +3,7 @@ import { useApp } from '../lib/store.jsx';
 import { GeminiKeyModal, HfTokenModal, useGeminiOn } from './AiProgress.jsx';
 import { LiveSettings } from './LiveAI.jsx';
 import { liveKey } from '../lib/live.js';
-import { geminiKey, geminiModel } from '../lib/gemini.js';
+import { geminiKey, geminiModel, geminiCost } from '../lib/gemini.js';
 import { hfToken } from '../lib/vton.js';
 import { IconSpark, IconCamera } from './Icons.jsx';
 
@@ -20,7 +20,7 @@ export function AiSetupCards() {
   const dOn = !!liveKey.get();
   const m = geminiModel(geminiKey.model());
   const photo = f.ai ? { on: true, text: t('setup.photoServer', { p: f.aiProvider || 'AI' }) }
-    : gOn ? { on: true, text: t('setup.photoGemini', { m: m.name, p: m.price }) }
+    : gOn ? { on: true, text: t('setup.photoGemini', { m: m.name, p: geminiCost() }) }
       : { on: false, text: t('setup.photoFree') };
   const video = f.live ? { on: true, text: t('setup.videoServer') }
     : dOn ? { on: true, text: t('setup.videoOn') }

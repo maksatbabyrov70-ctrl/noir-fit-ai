@@ -4,17 +4,10 @@ import { createRoot } from 'react-dom/client';
 import { installDemo } from './demo/backend.js';
 import { navigate } from './lib/router.jsx';
 import App from './App.jsx';
-import { media } from './lib/format.js';
+import { installImageFallback } from './lib/format.js';
 
-// Если внешнее фото (Pexels) не загрузилось — подставляем демо-изображение из #fb=
-document.addEventListener('error', (e) => {
-  const el = e.target;
-  if (!el || el.tagName !== 'IMG' || el.dataset.fbDone) return;
-  const m = /#fb=([^#]+)$/.exec(el.getAttribute('src') || '');
-  if (!m) return;
-  el.dataset.fbDone = '1';
-  el.src = media(decodeURIComponent(m[1]));
-}, true);
+// Если внешнее фото (Pexels) не загрузилось: уменьшенная копия → исходное фото → демо-изображение из #fb=
+installImageFallback();
 
 installDemo();
 // Ссылки из QR-кодов демо-версии: #product-<slug>, #tryon-<token>, а также #/путь.

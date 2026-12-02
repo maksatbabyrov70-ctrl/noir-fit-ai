@@ -46,6 +46,7 @@ const gem = { plan: 'ok', log: [] };
 const setGem = (plan) => { gem.plan = plan; gem.log = []; };
 const gens = () => gem.log.filter((x) => x.action === 'generateContent');
 const inters = () => gem.log.filter((x) => x.action === 'interactions');
+const calls = () => gem.log.filter((x) => x.action === 'interactions' || x.action === 'generateContent').map((x) => `${x.action}:${x.model}`).join(' → ');
 async function google(route) {
   const req = route.request();
   const u = new URL(req.url());
@@ -54,26 +55,32 @@ async function google(route) {
   const key = req.headers()['x-goog-api-key'];
   const m = /\/v1beta\/models\/([^:/]+)(?::(\w+))?$/.exec(u.pathname) || [];
   const inter = u.pathname === '/v1beta/interactions';
-  const entry = { method: req.method(), model: m[1], action: inter ? 'interactions' : m[2] || null, key, query: u.search };
+  const list = u.pathname === '/v1beta/models';
+  const entry = { method: req.method(), model: m[1], action: inter ? 'interactions' : list ? 'list' : m[2] || null, key, query: u.search };
   gem.log.push(entry);
   const json = (o, st = 200) => route.fulfill({ status: st, contentType: 'application/json', headers: cors, body: JSON.stringify(o) }).catch(() => {});
   if (key === BAD) return json({ error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT', details: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'API_KEY_INVALID', domain: 'googleapis.com' }] } }, 400);
+  // бесплатная проверка ключа: список моделей
+  if (list) return json({ models: ['gemini-nano-banana-2.1', 'gemini-3-pro-image', 'gemini-3.1-flash-image', 'gemini-3.5-flash'].map((n) => ({ name: `models/${n}`, displayName: n })) });
   if (req.method() === 'GET') return json({ name: `models/${entry.model}`, displayName: entry.model });
   entry.body = JSON.parse(req.postData() || '{}');
   if (inter) entry.model = entry.body.model;
   const plan = typeof gem.plan === 'object' ? gem.plan[entry.model] || 'ok' : gem.plan;
   await wait(plan === 'slow' ? 20000 : 500);
-  if (inter) {
-    // Interactions API: основной интерфейс Google с июня 2026 (картинка — в шаге model_output)
-    if (plan === '404') return json({ error: { code: 404, message: `Model ${entry.model} not found.`, status: 'NOT_FOUND' } }, 404);
-    return json({ id: 'v1_test', status: 'completed', object: 'interaction', model: entry.model, steps: [{ type: 'thought', signature: 'x' }, { type: 'model_output', content: [{ type: 'text', text: 'Done.' }, { type: 'image', mime_type: 'image/jpeg', data: RESULT.toString('base64') }] }] });
-  }
-  if (plan === 'legacy404') return json({ error: { code: 404, message: `models/${entry.model} is not found for API version v1beta, or is not supported for generateContent.`, status: 'NOT_FOUND' } }, 404);
-  if (plan === 'noimage-once' && gens().length === 1) return json({ candidates: [{ content: { role: 'model', parts: [] }, finishReason: 'MAX_TOKENS' }] });
-  if (plan === 'newconfig' && entry.body.generationConfig && entry.body.generationConfig.imageConfig) return json({ error: { code: 400, message: 'Invalid JSON payload received. Unknown name "imageConfig" at \'generation_config\': Cannot find field.', status: 'INVALID_ARGUMENT' } }, 400);
-  if (plan === 'billing') return json({ error: { code: 429, message: 'You exceeded your current quota, please check your plan and billing details. * Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 0, model: gemini-2.5-flash-image Please retry in 11.89s.', status: 'RESOURCE_EXHAUSTED', details: [{ '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations: [{ quotaMetric: 'generativelanguage.googleapis.com/generate_content_free_tier_requests', quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier' }] }, { '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '11s' }] } }, 429);
+  // причины, одинаковые для обоих интерфейсов
+  if (plan === 'billing') return json({ error: { code: 429, message: 'You exceeded your current quota, please check your plan and billing details. * Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 0, model: ' + entry.model, status: 'RESOURCE_EXHAUSTED' } }, 429);
+  if (plan === 'billing402') return json({ error: { code: 402, message: 'Payment required: no available credits on the billing account.', status: 'FAILED_PRECONDITION' } }, 402);
   if (plan === 'rate') return json({ error: { code: 429, message: 'Resource has been exhausted (e.g. check quota).', status: 'RESOURCE_EXHAUSTED', details: [{ '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '7s' }] } }, 429);
+  if (inter) {
+    // Interactions API — основной интерфейс: картинка в шаге model_output, перед ним бывает шаг thought
+    if (plan === '404' || plan === 'inter404' || plan === 'oldcfg') return json({ error: { code: 404, message: `Model ${entry.model} not found.`, status: 'NOT_FOUND' } }, 404);
+    if (plan === 'fmt' && entry.body.response_format && entry.body.response_format.mime_type) return json({ error: { code: 400, message: 'Invalid JSON payload received. Unknown name "mime_type" at \'response_format\': Cannot find field.', status: 'INVALID_ARGUMENT' } }, 400);
+    if (plan === 'noimage' || (plan === 'noimage-once' && inters().length === 1)) return json({ id: 'v1_test', status: 'failed', steps: [{ type: 'model_output', content: [{ type: 'text', text: "I can't create that image." }] }] });
+    return json({ id: 'v1_test', status: 'completed', object: 'interaction', model: entry.model, steps: [{ type: 'thought', signature: 'x', content: [{ type: 'image', mime_type: 'image/png', data: PNG1 }] }, { type: 'model_output', content: [{ type: 'text', text: 'Done.' }, { type: 'image', mime_type: 'image/jpeg', data: RESULT.toString('base64') }] }] });
+  }
+  // generateContent — запасной интерфейс
   if (plan === '404') return json({ error: { code: 404, message: `models/${entry.model} is not found for API version v1beta, or is not supported for generateContent.`, status: 'NOT_FOUND' } }, 404);
+  if (plan === 'oldcfg' && entry.body.generationConfig && entry.body.generationConfig.responseFormat) return json({ error: { code: 400, message: 'Invalid JSON payload received. Unknown name "responseFormat" at \'generation_config\': Cannot find field.', status: 'INVALID_ARGUMENT' } }, 400);
   if (plan === 'noimage') return json({ candidates: [{ content: { role: 'model', parts: [{ text: "I can't create that image." }] }, finishReason: 'IMAGE_SAFETY' }] });
   // черновая «мысль» 1×1 впереди — сайт должен взять итоговую картинку
   return json({ candidates: [{ content: { role: 'model', parts: [{ text: 'Here is the try-on.' }, { thought: true, inlineData: { mimeType: 'image/png', data: PNG1 } }, { inlineData: { mimeType: 'image/jpeg', data: RESULT.toString('base64') } }] }, finishReason: 'STOP' }] });
@@ -153,7 +160,7 @@ ok(/Подключить Gemini — мощнее, без дневного лим
 await p.click('.pp-gemini');
 await p.waitForSelector('.gemini-settings');
 const modal = await p.textContent('.modal');
-ok(/Google Gemini — мощная AI-примерка/.test(modal) && (await p.locator('.gemini-model').count()) === 2 && /Nano Banana 2\.1/.test(modal) && /\$0\.05/.test(modal) && /\$0\.2/.test(modal) && /платно/.test(modal) && /от \$10/.test(modal), 'окно Gemini: честно про цену и предоплату от $10, две модели с ценами (Nano Banana 2.1 и Pro)');
+ok(/Google Gemini — мощная AI-примерка/.test(modal) && (await p.locator('.gemini-models:not(.gemini-sizes) .gemini-model').count()) === 2 && (await p.locator('.gemini-sizes .gemini-model').count()) === 2 && /Nano Banana 2\.1/.test(modal) && /\$0\.06/.test(modal) && /\$0\.15/.test(modal) && /платно/.test(modal) && /от \$5/.test(modal) && (await p.locator('.gemini-sizes input:checked').inputValue()) === '2K', 'окно подключения: две модели с ценами, чёткость 1K или 2K (по умолчанию 2K), сказано, что это платно');
 await p.screenshot({ path: `${OUT}/01-key-modal.png` });
 const field = '.gemini-settings input[type=password]';
 const submit = '.gemini-settings button[type=submit]';
@@ -163,14 +170,24 @@ ok(/не ключ/.test(await p.textContent('.gemini-settings .field-error')) &&
 await p.fill(field, BAD);
 await p.click(submit);
 await p.waitForSelector('.gemini-settings .field-error', { timeout: 8000 });
-ok(/не подошёл/.test(await p.textContent('.gemini-settings .field-error')) && !(await stored()) && gem.log.some((x) => x.method === 'GET' && x.key === BAD), 'неверный ключ: проверка бесплатным запросом, ключ не сохранён');
+ok(/не подошёл/.test(await p.textContent('.gemini-settings .field-error')) && !(await stored()) && gem.log.some((x) => x.method === 'GET' && x.action === 'list' && x.key === BAD), 'неверный ключ: проверка бесплатным запросом (список моделей), ключ не сохранён');
 await p.fill(field, KEY);
 await p.click(submit);
 await p.waitForSelector('.gemini-settings', { state: 'detached', timeout: 8000 });
 const t1 = await toastText();
-ok(/Gemini подключён/.test(t1) && (await stored()) === KEY && gem.log.some((x) => x.method === 'GET' && x.model === 'gemini-nano-banana-2.1' && x.key === KEY), 'верный ключ проверен и сохранён только в этом браузере');
+ok(/Gemini подключён/.test(t1) && (await stored()) === KEY && gem.log.some((x) => x.method === 'GET' && x.action === 'list' && x.key === KEY) && !gem.log.some((x) => x.method === 'POST'), 'верный ключ проверен бесплатным запросом и сохранён только в этом браузере');
 const s3 = await step3();
-ok(/Gemini подключён — изменить/.test(await p.textContent('.pp-gemini')) && /Gemini: ваш ключ/.test(await p.textContent('.ai-status')) && /Google Gemini \(Nano Banana 2\.1\)/.test(s3) && /\$0\.05/.test(s3), 'подпись: генерация через Gemini (Nano Banana 2.1), около $0.05 за фото');
+ok(/Gemini подключён — изменить/.test(await p.textContent('.pp-gemini')) && /Gemini: ваш ключ/.test(await p.textContent('.ai-status')) && /Google Gemini \(Nano Banana 2\.1, 2K\)/.test(s3) && /\$0\.06/.test(s3), 'подключено: на шаге 3 — Gemini, модель, чёткость и цена');
+
+// ключ нового вида (не «AIza…», с точками) не отсекается по формату: настоящая проверка — запрос в Google
+await p.click('.pp-gemini');
+await p.waitForSelector('.gemini-settings');
+await p.fill(field, 'AQ.Ab8RN6K-new_style.key0123456789abcdefghij');
+await p.click(submit);
+await p.waitForSelector('.gemini-settings', { state: 'detached', timeout: 8000 });
+ok((await stored()) === 'AQ.Ab8RN6K-new_style.key0123456789abcdefghij', 'ключ другого вида (не «AIza…») принят: формат не угадываем, проверяем запросом');
+await p.evaluate((k) => { localStorage.setItem('noir_gemini_key', k); window.dispatchEvent(new Event('noir:gemini')); }, KEY);
+await p.waitForTimeout(300);
 
 console.log('\n▸ Генерация через Gemini');
 setGem('ok'); setLite({});
@@ -180,14 +197,14 @@ const prog = await p.textContent('.ai-progress');
 await p.screenshot({ path: `${OUT}/02-progress.png` });
 ok(/Gemini · Nano Banana/.test(prog) && /Google Gemini/.test(prog) && !/Hugging Face/.test(prog), `экран ожидания: «${prog.replace(/\s+/g, ' ').slice(0, 90)}…»`);
 await p.waitForSelector('.cam-result .compare', { timeout: 15000 });
-let g = gens()[0];
-const parts = (g && g.body.contents[0].parts) || [];
-const imgs = parts.filter((x) => x.inline_data);
-ok(g && g.model === 'gemini-nano-banana-2.1' && g.key === KEY && !/key=/i.test(g.query), 'запрос в Gemini: модель Nano Banana 2.1, ключ в заголовке, а не в адресе');
-ok(imgs.length === 2 && imgs.every((x) => x.inline_data.mime_type === 'image/jpeg' && x.inline_data.data.length > 1000) && jpegSize(Buffer.from(imgs[0].inline_data.data, 'base64')) === '768x1024', 'в Google ушли два изображения: фото человека 768×1024 и вещь');
+let g = inters()[0];
+const parts = (g && g.body.input) || [];
+const imgs = parts.filter((x) => x.type === 'image');
+ok(g && g.model === 'gemini-nano-banana-2.1' && g.key === KEY && !/key=/i.test(g.query) && calls() === 'interactions:gemini-nano-banana-2.1', 'один запрос в основной интерфейс Google (Interactions API): модель Nano Banana 2.1, ключ в заголовке, а не в адресе');
+ok(imgs.length === 2 && imgs.every((x) => x.mime_type === 'image/jpeg' && x.data.length > 1000) && jpegSize(Buffer.from(imgs[0].data, 'base64')) === '768x1024', 'в Google ушли два изображения: человек целиком (768×1024, без увеличения) и вещь');
 const prompt = parts.map((x) => x.text || '').join(' ');
-ok(/Preserve exactly/.test(prompt) && /Zara Soft Knit Sweater/.test(prompt) && /long-sleeve top/.test(prompt) && /shows the product/.test(prompt) && !/flat illustration/.test(prompt) && g.body.generationConfig.imageConfig.aspectRatio === '3:4' && g.body.generationConfig.responseModalities[0] === 'IMAGE',
-  'задание: сохранить лицо, позу и фон; вещь — с фото на витрине (как видит покупатель); пропорции 3:4');
+ok(/Preserve exactly/.test(prompt) && /Zara Soft Knit Sweater/.test(prompt) && /long-sleeve top/.test(prompt) && /shows the product/.test(prompt) && !/flat illustration/.test(prompt) && g.body.response_format.type === 'image' && g.body.response_format.aspect_ratio === '3:4' && g.body.response_format.image_size === '2K',
+  'задание: сохранить лицо, позу и фон; вещь — с фото на витрине (как видит покупатель); пропорции 3:4, чёткость 2K');
 ok(!joins().length, 'бесплатные модели не запускались — Gemini справился');
 ok((await p.textContent('.cam-result .tag')).trim() === 'AI-генерация · Gemini · Nano Banana 2.1' && !(await p.$('.res-better')), 'результат подписан: AI-генерация · Gemini · Nano Banana 2.1, без подсказки «подключить Gemini»');
 const im = await p.evaluate(() => { const a = document.querySelector('.cam-result .compare > img'); const b = document.querySelector('.cam-result .compare-before img'); return { src: a.src.slice(0, 22), w: a.naturalWidth, h: a.naturalHeight, bw: b.naturalWidth, bh: b.naturalHeight }; });
@@ -201,7 +218,7 @@ await p.locator('.toc-card').nth(1).click();
 await p.waitForTimeout(900);
 await p.click('.pp-step .btn-ai');
 await p.waitForSelector('.cam-result .compare', { timeout: 15000 });
-ok(/flat illustration/.test(gens()[0].body.contents[0].parts.map((x) => x.text || '').join(' ')) && /ушёл её рисунок/.test(await p.textContent('.cam-result .res-meta')), 'фото с витрины недоступно → рисунок вещи, подписано честно');
+ok(/flat illustration/.test(inters()[0].body.input.map((x) => x.text || '').join(' ')) && /ушёл её рисунок/.test(await p.textContent('.cam-result .res-meta')), 'фото с витрины недоступно → рисунок вещи, и это сказано и нейросети, и покупателю');
 await closeResult();
 shop.ok = true;
 
@@ -210,8 +227,8 @@ setGem('billing'); setLite({});
 await p.click('.pp-step .btn-ai');
 await p.waitForSelector('.cam-result .compare, .ai-error', { timeout: 15000 });
 if (process.env.DEBUG) console.log('DBG', await p.evaluate(() => (document.querySelector('.cam-result') || document.querySelector('.ai-error') || {}).textContent), JSON.stringify(lite.log), JSON.stringify(gens().map((x) => x.model)));
-ok(/IDM-VTON/.test(await p.textContent('.cam-result .tag')) && /Gemini не сработал \(нет денег на счёте или не включена оплата\)/.test(await p.textContent('.cam-result .res-notice')) && joins().length === 1,
-  'нет оплаты в Google → результат сделала бесплатная IDM-VTON, причина видна у результата');
+ok(/IDM-VTON/.test(await p.textContent('.cam-result .tag')) && /Gemini не сработал \(нет денег на счёте или не включена оплата\)/.test(await p.textContent('.cam-result .res-notice')) && calls() === 'interactions:gemini-nano-banana-2.1' && joins().length === 1,
+  'нет оплаты в Google → один запрос (второй интерфейс не дёргается), результат сделала бесплатная IDM-VTON, причина видна у результата');
 await p.screenshot({ path: `${OUT}/04-fallback.png` });
 await closeResult();
 
@@ -240,9 +257,9 @@ await p.waitForSelector('.gemini-settings', { state: 'detached', timeout: 8000 }
 setGem({ 'gemini-3-pro-image': '404' }); setLite({});
 await p.click('.pp-step .btn-ai');
 await p.waitForSelector('.cam-result .compare', { timeout: 15000 });
-ok(gens().map((x) => x.model).join(' → ') === 'gemini-3-pro-image → gemini-nano-banana-2.1' && (await p.textContent('.cam-result .tag')).trim() === 'AI-генерация · Gemini · Nano Banana 2.1',
-  'выбрана Nano Banana Pro, но она недоступна ключу → автоматически Nano Banana 2.1');
-ok(inters().length === 1 && inters()[0].model === 'gemini-3-pro-image', 'перед сменой модели сайт проверил её и в новом Interactions API');
+ok(calls() === 'interactions:gemini-3-pro-image → generateContent:gemini-3-pro-image → interactions:gemini-nano-banana-2.1' && (await p.textContent('.cam-result .tag')).trim() === 'AI-генерация · Gemini · Nano Banana 2.1',
+  'выбрана Nano Banana Pro, но её нет ни в одном интерфейсе Google → автоматически Nano Banana 2.1');
+ok(inters()[1].body.response_format.image_size === '2K', 'запасная модель получила тот же запрос: чёткость 2K');
 await closeResult();
 await p.click('.pp-gemini');
 await p.waitForSelector('.gemini-settings');
@@ -250,29 +267,53 @@ await p.locator('.gemini-model').nth(0).click();
 await p.click(submit);
 await p.waitForSelector('.gemini-settings', { state: 'detached', timeout: 8000 });
 
-console.log('\n▸ Интерфейсы Google: прежний generateContent и новый Interactions API');
-// модель есть только в Interactions API → тот же запрос уходит туда
-setGem('legacy404'); setLite({});
+console.log('\n▸ Интерфейсы Google: основной Interactions API и запасной generateContent');
+// сайт запоминает, какой интерфейс и какой формат сработали; смена настроек Gemini сбрасывает память — так сценарии независимы
+const forget = () => p.evaluate(() => window.dispatchEvent(new Event('noir:gemini')));
+// основной интерфейс не знает модель → тот же запрос уходит в generateContent
+setGem('inter404'); setLite({});
 await p.click('.pp-step .btn-ai');
 await p.waitForSelector('.cam-result .compare', { timeout: 15000 });
-let it = inters()[0];
-ok(gens().length === 1 && it && it.key === KEY && it.body.model === 'gemini-nano-banana-2.1' && it.body.input.filter((x) => x.type === 'image' && x.mime_type === 'image/jpeg' && x.data.length > 1000).length === 2
-  && /Preserve exactly/.test(it.body.input.filter((x) => x.type === 'text').map((x) => x.text).join(' ')) && it.body.response_format.type === 'image' && it.body.response_format.aspect_ratio === '3:4'
+let gc = gens()[0];
+ok(calls() === 'interactions:gemini-nano-banana-2.1 → generateContent:gemini-nano-banana-2.1' && gc.key === KEY && gc.body.contents[0].parts.filter((x) => x.inline_data && x.inline_data.mime_type === 'image/jpeg' && x.inline_data.data.length > 1000).length === 2
+  && /Preserve exactly/.test(gc.body.contents[0].parts.map((x) => x.text || '').join(' ')) && gc.body.generationConfig.responseFormat.image.aspectRatio === '3:4' && gc.body.generationConfig.responseFormat.image.imageSize === '2K'
   && (await p.textContent('.cam-result .tag')).trim() === 'AI-генерация · Gemini · Nano Banana 2.1' && !joins().length,
-'модели нет в generateContent → запрос ушёл в Interactions API (два фото, задание, пропорции 3:4), картинка из шага model_output');
+'Interactions API не знает модель → тот же запрос ушёл в generateContent (два фото, задание, 3:4, 2K), итоговая картинка без черновой «мысли»');
 await closeResult();
-// Google переименовал поле настроек картинки → сайт повторяет запрос с новым полем
-setGem('newconfig'); setLite({});
+// сработавший интерфейс запомнен: следующая примерка сразу идёт в него, без лишней попытки
+setGem('ok'); setLite({});
 await p.click('.pp-step .btn-ai');
 await p.waitForSelector('.cam-result .compare', { timeout: 15000 });
-ok(gens().length === 2 && gens()[0].body.generationConfig.imageConfig && !gens()[1].body.generationConfig.imageConfig && gens()[1].body.generationConfig.responseFormat.image.aspectRatio === '3:4' && /Gemini/.test(await p.textContent('.cam-result .tag')) && !joins().length,
-  'поле imageConfig не принято → повтор с responseFormat.image, результат от Gemini');
+ok(calls() === 'generateContent:gemini-nano-banana-2.1', 'какой интерфейс сработал — запомнено: следующая примерка идёт сразу в него');
 await closeResult();
+await forget();
+// Google не принял поле настроек картинки → повтор без него (и тоже запоминается)
+setGem('fmt'); setLite({});
+await p.click('.pp-step .btn-ai');
+await p.waitForSelector('.cam-result .compare', { timeout: 15000 });
+ok(inters().length === 2 && !gens().length && inters()[0].body.response_format.mime_type === 'image/jpeg' && !inters()[1].body.response_format.mime_type && inters()[1].body.response_format.image_size === '2K' && /Gemini/.test(await p.textContent('.cam-result .tag')) && !joins().length,
+  'поле настроек картинки не принято → повтор без него в том же интерфейсе, результат от Gemini');
+await closeResult();
+await forget();
+// то же в запасном интерфейсе: поле responseFormat не принято → imageConfig
+setGem('oldcfg'); setLite({});
+await p.click('.pp-step .btn-ai');
+await p.waitForSelector('.cam-result .compare', { timeout: 15000 });
+ok(gens().length === 2 && gens()[0].body.generationConfig.responseFormat && !gens()[1].body.generationConfig.responseFormat && gens()[1].body.generationConfig.imageConfig.aspectRatio === '3:4' && gens()[1].body.generationConfig.imageConfig.imageSize === '2K' && /Gemini/.test(await p.textContent('.cam-result .tag')),
+  'в запасном интерфейсе поле responseFormat не принято → повтор с imageConfig, результат от Gemini');
+await closeResult();
+await forget();
 // картинка не пришла с первого раза (сбой) → один повтор, без перехода на бесплатные модели
 setGem('noimage-once'); setLite({});
 await p.click('.pp-step .btn-ai');
 await p.waitForSelector('.cam-result .compare', { timeout: 15000 });
-ok(gens().length === 2 && /Gemini/.test(await p.textContent('.cam-result .tag')) && !(await p.$('.cam-result .res-notice')) && !joins().length, 'Gemini не вернул картинку с первого раза → повтор, результат от Gemini');
+ok(inters().length === 2 && !gens().length && /Gemini/.test(await p.textContent('.cam-result .tag')) && !(await p.$('.cam-result .res-notice')) && !joins().length, 'Gemini не вернул картинку с первого раза → повтор, результат от Gemini');
+await closeResult();
+// на предоплаченном счёте кончились деньги: Google отвечает 402
+setGem('billing402'); setLite({});
+await p.click('.pp-step .btn-ai');
+await p.waitForSelector('.cam-result .compare', { timeout: 15000 });
+ok(/IDM-VTON/.test(await p.textContent('.cam-result .tag')) && /Gemini не сработал \(нет денег на счёте или не включена оплата\)/.test(await p.textContent('.cam-result .res-notice')) && calls() === 'interactions:gemini-nano-banana-2.1', 'на счёте кончились деньги (402) → причина названа, второй интерфейс не дёргается');
 await closeResult();
 
 console.log('\n▸ Gemini не вернул картинку или ограничил частоту → бесплатные нейросети');
@@ -288,7 +329,7 @@ await p.waitForSelector('.ai-error', { timeout: 15000 });
 et = await p.textContent('.ai-error');
 ok(/Gemini — Google не вернул изображение/.test(et) && /другое фото/.test(et), 'всё отказало: у Gemini причина «не вернул изображение» и совет взять другое фото');
 await p.click('.ai-error .ai-recheck');
-ok(/IMAGE_SAFETY/.test(await p.textContent('.ai-error')), 'в подробностях — причина от Google (IMAGE_SAFETY)');
+ok(/can.t create that image/.test(await p.textContent('.ai-error')), 'в подробностях — ответ Google как есть');
 await p.click('.ai-error .ai-cancel');
 
 setGem('rate'); setLite({});
@@ -326,8 +367,8 @@ await p.waitForTimeout(800);
 setGem('ok'); setLite({});
 await p.click('.cam-action.ai');
 await p.waitForSelector('.cam-result .compare', { timeout: 15000 });
-g = gens()[0];
-ok(g && g.key === KEY && /hoodie/.test(g.body.contents[0].parts.map((x) => x.text || '').join(' ')) && /Gemini/.test(await p.textContent('.cam-result .tag')) && (await p.locator('.cam-result .look-animate').count()) === 1, 'кадр с камеры → Gemini → результат и «Оживить в камере»');
+g = inters()[0];
+ok(g && g.key === KEY && /hoodie/.test(g.body.input.map((x) => x.text || '').join(' ')) && /Gemini/.test(await p.textContent('.cam-result .tag')) && (await p.locator('.cam-result .look-animate').count()) === 1, 'кадр с камеры → Gemini → результат и «Оживить в камере»');
 await closeResult();
 
 ok(!leaks.length, leaks.length ? `ключ ушёл не туда: ${leaks.join(', ')}` : 'ключ уходил только в Google и только в заголовке');

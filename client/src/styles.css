@@ -214,8 +214,9 @@ button.color-dot:hover { transform: scale(1.12); }
 .qr-steps li { display: flex; gap: 12px; align-items: flex-start; }
 .qr-status { display: flex; align-items: center; gap: 10px; padding: 12px 14px; background: var(--paper); font-size: 14px; font-weight: 500; }
 .status-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--grey); display: inline-block; flex-shrink: 0; }
-.status-dot.on { background: #2ecc71; box-shadow: 0 0 0 0 rgba(46, 204, 113, .6); animation: pulse 1.8s infinite; }
-@keyframes pulse { 70% { box-shadow: 0 0 0 9px rgba(46, 204, 113, 0); } 100% { box-shadow: 0 0 0 0 rgba(46, 204, 113, 0); } }
+.status-dot.on { position: relative; background: #2ecc71; }
+.status-dot.on::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: rgba(46, 204, 113, .55); animation: pulse 1.8s ease-out infinite; }
+@keyframes pulse { 70% { transform: scale(3.2); opacity: 0; } 100% { transform: scale(3.2); opacity: 0; } }
 .qr-events { list-style: none; padding: 0; margin: 12px 0; font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
 .qr-events li { display: flex; gap: 8px; align-items: center; }
 .qr-events .muted { margin-left: auto; font-size: 12px; }
@@ -1454,16 +1455,18 @@ h1 { font-size: clamp(36px, 4.6vw, 64px); }
 .stage-bars .done i, .stage-bars .still i { transform: scaleX(1); }
 .stage-bars .on:not(.still) i { animation: stageBar linear forwards; }
 @keyframes stageBar { to { transform: scaleX(1); } }
-.stage-scan { position: absolute; z-index: 2; left: 0; right: 0; top: 0; height: 2px; background: var(--cobalt); box-shadow: 0 0 26px 8px rgba(31, 59, 255, .55); opacity: 0; animation: stageScan 1.7s var(--ease) .25s forwards; pointer-events: none; }
-@keyframes stageScan { 0% { top: 0; opacity: 0; } 12% { opacity: 1; } 85% { opacity: 1; } 100% { top: 100%; opacity: 0; } }
+/* линия сканирования едет через transform (а не top): телефон двигает готовый слой и не перерисовывает свечение каждый кадр */
+.stage-scan { position: absolute; z-index: 2; inset: 0; opacity: 0; animation: stageScan 1.7s var(--ease) .25s forwards; pointer-events: none; }
+.stage-scan::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--cobalt); box-shadow: 0 0 26px 8px rgba(31, 59, 255, .55); }
+@keyframes stageScan { 0% { transform: translateY(0); opacity: 0; } 12% { opacity: 1; } 85% { opacity: 1; } 100% { transform: translateY(100%); opacity: 0; } }
 .stage-c { position: absolute; z-index: 2; width: 30px; height: 30px; border: 0 solid var(--cobalt); pointer-events: none; }
 .stage-tl { top: 38px; left: 14px; border-top-width: 4px; border-left-width: 4px; }
 .stage-tr { top: 38px; right: 14px; border-top-width: 4px; border-right-width: 4px; }
 .stage-bl { bottom: 14px; left: 14px; border-bottom-width: 4px; border-left-width: 4px; }
 .stage-br { bottom: 14px; right: 14px; border-bottom-width: 4px; border-right-width: 4px; }
 .stage-live { position: absolute; z-index: 3; top: 48px; left: 50%; translate: -50% 0; display: inline-flex; align-items: center; gap: 8px; padding: 6px 11px; background: var(--cobalt); color: #fff; font-size: 12.5px; font-weight: 700; white-space: nowrap; }
-.stage-live i { width: 7px; height: 7px; border-radius: 50%; background: #fff; animation: stageBlink 1.6s steps(2, start) infinite; }
-@keyframes stageBlink { to { visibility: hidden; } }
+.stage-live i { width: 7px; height: 7px; border-radius: 50%; background: #fff; animation: stageBlink 1.6s ease-in-out infinite; }
+@keyframes stageBlink { 50% { opacity: .15; } }
 .stage-chip { position: absolute; z-index: 3; left: 28px; right: 28px; bottom: 30px; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 4px 14px; padding: 14px 16px; background: rgba(0, 0, 0, .58); color: #fff; backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
 .stage-chip-name { display: flex; flex-direction: column; min-width: 0; grid-column: 1 / -1; color: #fff; }
 .stage-chip-name small { font-size: 12px; font-weight: 700; }
@@ -1839,15 +1842,10 @@ h1 { font-size: clamp(26px, 2.6vw, 36px); }
 /* фото товара проявляется после загрузки; пока грузится — под ним переливается заглушка */
 .fade-img { opacity: 0; transition: opacity .45s var(--ease); }
 .fade-img.in { opacity: 1; }
-.sk {
-  background: linear-gradient(100deg, #eeeeee 40%, #f8f8f8 50%, #eeeeee 60%) 0 0 / 200% 100%;
-  animation: shimmer 1.4s linear infinite;
-}
-/* отдельным правилом: браузер без :has() пропустит только его, заглушки сетки останутся */
-.pcard-img:has(> .fade-img:not(.in)), .pick-img:has(> .fade-img:not(.in)) {
-  background: linear-gradient(100deg, #eeeeee 40%, #f8f8f8 50%, #eeeeee 60%) 0 0 / 200% 100%;
-  animation: shimmer 1.4s linear infinite;
-}
+/* Заглушки без движения фона: бесконечная анимация под каждой незагруженной картинкой держала процессор
+   телефона занятым всё время (картинки ниже экрана не грузятся, пока до них не долистают). */
+.sk { background: #ececec; animation: skPulse 1.2s ease-in-out infinite; }
+@keyframes skPulse { 50% { opacity: .55; } }
 /* заглушка сетки: те же пропорции, что у карточек */
 .sk { display: block; }
 .sk-card { display: flex; flex-direction: column; gap: 8px; }
@@ -1879,3 +1877,9 @@ h1 { font-size: clamp(26px, 2.6vw, 36px); }
 @media (max-width: 420px) { .demo-quick-row { grid-template-columns: minmax(0, 1fr); } }
 /* админка: миниатюра товара не сжимается в узкой таблице */
 .table .thumb { min-width: 44px; max-width: none; }
+/* первый экран не виден — его анимации стоят */
+.stage.paused .stage-bars i, .stage.paused .stage-live i, .stage.paused .stage-scan { animation-play-state: paused; }
+/* окно Gemini: чёткость результата — два варианта в ряд */
+.gemini-sizes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.gemini-sizes .gemini-model { grid-template-columns: auto minmax(0, 1fr); }
+@media (max-width: 420px) { .gemini-sizes { grid-template-columns: minmax(0, 1fr); } }

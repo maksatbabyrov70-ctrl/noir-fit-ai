@@ -5,6 +5,7 @@ import { Link, navigate, useLocation, useDebounced } from '../lib/router.jsx';
 import { get } from '../lib/api.js';
 import { IconSearch, IconBag, IconUser, IconHeart, IconMenu, IconClose, IconSpark, IconArrow, IconTrash } from './Icons.jsx';
 import { Price, QtyStepper } from './Ui.jsx';
+import { sized } from '../lib/format.js';
 
 export function LangSwitch({ compact }) {
   const { lang, setLang, t } = useApp();
@@ -147,7 +148,7 @@ function SearchOverlay({ onClose }) {
             {res.items.length === 0 && <p className="muted">{t('search.nothing')}</p>}
             {res.items.map((p) => (
               <Link key={p.id} to={`/product/${p.slug}`} className="search-item" onClick={onClose}>
-                <img src={p.image} alt="" />
+                <img src={sized(p.image, 72)} alt="" loading="lazy" decoding="async" />
                 <span><small>{p.brand.name}</small>{tr(p.name)}</span>
                 <Price price={p.price} oldPrice={p.oldPrice} />
               </Link>
@@ -178,7 +179,7 @@ function CartDrawer() {
             <div className="mini-cart">
               {cart.items.map((it) => (
                 <div key={it.id} className="mini-item">
-                  <Link to={`/product/${it.product.slug}`}><img src={it.image} alt="" /></Link>
+                  <Link to={`/product/${it.product.slug}`}><img src={sized(it.image, 96)} alt="" decoding="async" /></Link>
                   <div>
                     <small>{it.product.brand.name}</small>
                     <Link to={`/product/${it.product.slug}`} className="mini-title">{tr(it.product.name)}</Link>

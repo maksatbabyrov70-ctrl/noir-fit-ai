@@ -5,8 +5,8 @@ import { get, post } from '../lib/api.js';
 import { Spinner, Empty, Price, ColorDot, FadeImg, GridSkeleton } from '../components/Ui.jsx';
 import { QrModal } from '../components/QrModal.jsx';
 import { ColorSizePicker } from './Product.jsx';
-import { TryOnEngine, garmentForAi, GROUP } from '../lib/tryon-engine.js';
-import { media, isDemo } from '../lib/format.js';
+import { TryOnEngine, preloadTryOn, garmentForAi, GROUP } from '../lib/tryon-engine.js';
+import { media, isDemo, sized, cardCss } from '../lib/format.js';
 import { startTryOnHere } from '../lib/tryon-start.js';
 import { aiSupports } from '../lib/vton.js';
 import AiProgress, { useAiGenerate, useVtonError, AiError } from '../components/AiProgress.jsx';
@@ -68,7 +68,7 @@ export function TryOnLanding({ params }) {
             {list.map((p) => (
               <div key={p.id} className={`pick-card ${selected?.id === p.id ? 'active' : ''}`}>
                 <button className="pick-main" onClick={() => start(p)} disabled={busy === p.id}>
-                  <span className="pick-img"><FadeImg src={media(pic(p))} alt="" loading="lazy" /></span>
+                  <span className="pick-img"><FadeImg src={sized(media(pic(p)), cardCss())} alt="" loading="lazy" decoding="async" /></span>
                   <small>{p.brand.name}</small>
                   <span className="pick-name">{tr(p.name)}</span>
                 </button>
@@ -140,6 +140,8 @@ export function MobileSession({ params }) {
   const [color, setColor] = useState(null);
   const [variant, setVariant] = useState(null);
   useEffect(() => { if (st.product) { setColor(st.product.colors.find((c) => c.id === st.session.colorId) || st.product.colors[0]); refreshCart(); } }, [st.product]);
+  // человек пришёл по QR, чтобы примерить: пока он смотрит карточку, файлы нейросети позы скачиваются в кеш
+  useEffect(() => { if (!st.product) return undefined; const id = setTimeout(preloadTryOn, 1500); return () => clearTimeout(id); }, [!!st.product]);
   if (st.loading) return <div className="m-page"><Spinner /></div>;
   if (st.error) return <SessionError error={st.error} />;
   const p = other || st.product;
@@ -181,7 +183,7 @@ export function MobileSession({ params }) {
             <div className="m-scroller">
               {st.more.filter((x) => x.id !== p.id).map((x) => (
                 <button key={x.id} className="m-mini" onClick={() => openOther(x)}>
-                  <img src={x.image} alt="" /><small>{x.brand.name}</small><span>{tr(x.name)}</span>
+                  <img src={sized(x.image, 132)} alt="" loading="lazy" decoding="async" /><small>{x.brand.name}</small><span>{tr(x.name)}</span>
                 </button>
               ))}
             </div>
@@ -354,6 +356,7 @@ export function MobileTryOn({ params }) {
         {!cam.ok ? t('m.cameraStarting') : !stat.model ? (stat.modelError ? t('m.noModel') : t('m.loadingModel')) : stat.tracking ? t('m.tracking') : t('m.searching')}
         {stat.tracking && stat.fitted ? <span className="muted"> · {t('m.fitted')}</span> : null}
         {stat.fps ? <span className="muted"> · {stat.fps} FPS</span> : null}
+        {stat.lite ? <span className="muted" data-lite={stat.lite}> · {t('m.lite')}</span> : null}
         <span className="cam-mode">{t('tryon.kindAr')}</span>
       </div>}
 

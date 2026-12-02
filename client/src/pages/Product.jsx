@@ -8,7 +8,7 @@ import { QrModal } from '../components/QrModal.jsx';
 import TryOnWidget from '../components/TryOnWidget.jsx';
 import { startTryOnHere, isPhoneScreen } from '../lib/tryon-start.js';
 import { dragProduct } from '../components/LiveAI.jsx';
-import { media } from '../lib/format.js';
+import { media, sized } from '../lib/format.js';
 import { IconHeart, IconHeartFill, IconSpark, IconBag, IconQr, IconTruck, IconShield } from '../components/Icons.jsx';
 
 export function useProduct(slug) {
@@ -34,7 +34,7 @@ export function ColorSizePicker({ product, color, setColor, variant, setVariant,
           <div className="color-thumbs">
             {product.colors.map((c) => (
               <button key={c.id} type="button" className={c.id === color.id ? 'active' : ''} onClick={() => setColor(c)} title={tr(c.name)} aria-label={tr(c.name)}>
-                <img src={c.images?.[0]?.url} alt="" />
+                <img src={sized(c.images?.[0]?.url, 72)} alt="" decoding="async" />
               </button>
             ))}
           </div>
@@ -122,7 +122,7 @@ export default function Product({ params }) {
           {images.length > 1 && (
             <div className="gallery-thumbs">
               {images.map((im, i) => (
-                <button key={im.id} className={i === img ? 'active' : ''} onClick={() => setImg(i)} aria-label={`${i + 1}`}><img src={im.url} alt="" /></button>
+                <button key={im.id} className={i === img ? 'active' : ''} onClick={() => setImg(i)} aria-label={`${i + 1}`}><img src={sized(im.url, 80)} alt="" decoding="async" /></button>
               ))}
             </div>
           )}

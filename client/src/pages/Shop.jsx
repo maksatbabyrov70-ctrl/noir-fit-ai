@@ -4,7 +4,7 @@ import { Link, navigate, useLocation } from '../lib/router.jsx';
 import { get, post, del } from '../lib/api.js';
 import { Spinner, Empty, Field, QtyStepper, Breadcrumbs } from '../components/Ui.jsx';
 import { IconTrash, IconArrow, IconCheck, IconShield } from '../components/Icons.jsx';
-import { parseJson, date } from '../lib/format.js';
+import { parseJson, date, sized } from '../lib/format.js';
 
 export function Summary({ cart, children }) {
   const { t, fmt } = useApp();
@@ -69,7 +69,7 @@ export function CartPage() {
               const color = it.product.colors.find((c) => c.id === it.color.id);
               return (
                 <div key={it.id} className="cart-item">
-                  <Link to={`/product/${it.product.slug}?color=${it.color.code}`} className="cart-img"><img src={it.image} alt="" /></Link>
+                  <Link to={`/product/${it.product.slug}?color=${it.color.code}`} className="cart-img"><img src={sized(it.image, 120)} alt="" decoding="async" /></Link>
                   <div className="cart-info">
                     <small className="pcard-brand">{it.product.brand.name}</small>
                     <Link to={`/product/${it.product.slug}?color=${it.color.code}`} className="cart-title">{tr(it.product.name)}</Link>
@@ -208,7 +208,7 @@ export function CheckoutPage() {
           <Summary cart={cart}>
             <div className="mini-lines">
               {cart.items.map((it) => (
-                <div key={it.id} className="mini-line"><img src={it.image} alt="" /><span>{tr(it.product.name)}<small>{tr(it.color.name)} · {it.size} × {it.qty}</small></span><span>{fmt(it.lineTotal)}</span></div>
+                <div key={it.id} className="mini-line"><img src={sized(it.image, 72)} alt="" decoding="async" /><span>{tr(it.product.name)}<small>{tr(it.color.name)} · {it.size} × {it.qty}</small></span><span>{fmt(it.lineTotal)}</span></div>
               ))}
             </div>
             {formErr && <div className="alert alert-error">{formErr}</div>}
@@ -226,7 +226,7 @@ export function OrderItems({ items }) {
   return (
     <div className="order-items">
       {items.map((it) => (
-        <div key={it.id} className="mini-line"><img src={it.image} alt="" /><span>{tr(parseJson(it.title))}<small>{it.brand} · {tr(parseJson(it.color))} · {it.size} × {it.qty}</small></span><span>{fmt(it.price * it.qty)}</span></div>
+        <div key={it.id} className="mini-line"><img src={sized(it.image, 72)} alt="" decoding="async" /><span>{tr(parseJson(it.title))}<small>{it.brand} · {tr(parseJson(it.color))} · {it.size} × {it.qty}</small></span><span>{fmt(it.price * it.qty)}</span></div>
       ))}
     </div>
   );

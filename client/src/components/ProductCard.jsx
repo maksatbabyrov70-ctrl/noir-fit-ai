@@ -5,6 +5,7 @@ import { Link, navigate } from '../lib/router.jsx';
 import { Price, ColorDot, FadeImg } from './Ui.jsx';
 import { IconHeart, IconHeartFill, IconSpark, IconBag, IconClose } from './Icons.jsx';
 import { QrModal } from './QrModal.jsx';
+import { sized, cardCss, canHover } from '../lib/format.js';
 
 export function ProductCard({ p, i = 0 }) {
   const { t, tr, favIds, toggleFav, addToCart } = useApp();
@@ -20,8 +21,8 @@ export function ProductCard({ p, i = 0 }) {
     <article className="pcard" style={{ '--i': Math.min(i, 11) }}>
       <div className="pcard-media">
         <Link to={`/product/${p.slug}?color=${color?.code || ''}`} className="pcard-img" aria-label={tr(p.name)}>
-          <FadeImg src={img} alt={`${tr(p.name)} — ${tr(color?.name)}`} loading="lazy" draggable onDragStart={dragProduct(p, color?.id)} />
-          {img2 && <img src={img2} alt="" className="alt" loading="lazy" draggable onDragStart={dragProduct(p, color?.id)} />}
+          <FadeImg src={sized(img, cardCss())} alt={`${tr(p.name)} — ${tr(color?.name)}`} loading="lazy" decoding="async" draggable onDragStart={dragProduct(p, color?.id)} />
+          {img2 && canHover() && <img src={sized(img2, cardCss())} alt="" className="alt" loading="lazy" decoding="async" draggable onDragStart={dragProduct(p, color?.id)} />}
         </Link>
         {p.isNew && <div className="pcard-tags"><span className="tag">{t('product.new')}</span></div>}
         {discount > 0 && <span className="pcard-sale">−{discount}%</span>}

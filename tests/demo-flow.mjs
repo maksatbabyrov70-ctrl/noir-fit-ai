@@ -152,6 +152,20 @@ o = await overflow();
 ok(o.doc <= o.vw && o.wide === 0, 'примерочная помещается в экран телефона');
 const cols = await m.evaluate(() => getComputedStyle(document.querySelector('.tryon-pick .pick-grid')).gridTemplateColumns.split(' ').length);
 ok(cols === 2, 'вещи в примерочной — в две колонки');
+
+step('Телефон: ссылка из QR');
+// QR показан на ноутбуке, а база у каждого устройства своя: телефон сам открывает примерочную этой вещи
+const dbKey = () => Object.keys(localStorage).find((x) => /^noir_demo_db/.test(x) && !/_r\d+$/.test(x));
+const first = await m.evaluate((fn) => { const d = JSON.parse(localStorage.getItem(new Function(`return (${fn})()`)())); return { id: d.products[0].id, name: d.products[0].name.ru }; }, dbKey.toString());
+const qrLink = `#tryon-${'q'.repeat(32)}_${first.id}_1`;
+await m.go(qrLink);
+await m.waitForSelector('.m-page h1');
+ok((await m.textContent('.m-page h1')).trim() === first.name && (await m.locator('.m-page .btn-ai').count()) === 1, `ссылка из QR открывает на телефоне эту вещь («${first.name}») с кнопкой «Примерить в камере»`);
+// прошло два часа: та же ссылка из истории браузера, со слайда или из чата (раньше — «срок действия QR-кода истёк» и тупик)
+await m.evaluate((fn) => { const k = new Function(`return (${fn})()`)(); const d = JSON.parse(localStorage.getItem(k)); d.sessions.forEach((x) => { x.created -= 7200000; x.expires -= 7200000; }); localStorage.setItem(k, JSON.stringify(d)); }, dbKey.toString());
+await m.go(qrLink);
+await m.waitForSelector('.m-page h1, .empty', { timeout: 8000 });
+ok((await m.locator('.m-page h1').count()) === 1 && !/истёк/.test(await m.textContent('.m-page')), 'та же ссылка через два часа снова открывает примерочную, а не «срок действия истёк»');
 await phone.close();
 
 step('Ключи API не попадают в код сайта');

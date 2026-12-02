@@ -43,7 +43,85 @@ const base = () => { try { return window.location.href.split('#')[0]; } catch { 
 
 /* ---------- база ---------- */
 let db;
-function save() { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { /* хранилище недоступно — работаем в памяти */ } }
+const RESULTS_MAX = 12; // столько последних примерок хранит демо-версия: у браузера около 5 МБ на сайт
+const storageWorks = () => { try { localStorage.setItem(KEY + '_probe', '1'); localStorage.removeItem(KEY + '_probe'); return true; } catch { return false; } };
+
+/* Картинки сохранённых примерок лежат отдельно от базы — каждая под своим ключом. Иначе любое действие в магазине
+ * (корзина, выбор размера, событие примерки) заново записывало бы в хранилище все примерки целиком — мегабайты,
+ * и телефон заметно «залипал», а при переполнении переставало сохраняться вообще всё. */
+const imgKey = (id) => `${KEY}_r${id}`;
+const memImages = new Map(); // хранилище недоступно или переполнено — картинка живёт до закрытия вкладки
+function resultImage(r) {
+  if (r.image) return r.image;
+  if (memImages.has(r.id)) return memImages.get(r.id);
+  try { return localStorage.getItem(imgKey(r.id)) || ''; } catch { return ''; }
+}
+function dropImage(id) { memImages.delete(id); try { localStorage.removeItem(imgKey(id)); } catch { /* ignore */ } }
+/** Убирает самую старую примерку (запись и картинку), кроме keepId. false — убирать нечего. */
+function evictOldest(keepId = null) {
+  const i = db.results ? db.results.findIndex((r) => r.id !== keepId) : -1;
+  if (i < 0) return false;
+  dropImage(db.results[i].id); db.results.splice(i, 1);
+  return true;
+}
+function putImage(id, data) {
+  for (let i = 0; i <= RESULTS_MAX + 1; i++) {
+    try { localStorage.setItem(imgKey(id), data); memImages.delete(id); return true; } catch {
+      if (!storageWorks() || !evictOldest(id)) break; // место кончилось — вытесняем самую старую примерку
+    }
+  }
+  memImages.set(id, data);
+  return false;
+}
+/**
+ * Сохраняет базу в браузере. Если место кончилось, убирает самую старую примерку и пробует снова:
+ * корзина, заказы и вход не должны теряться из-за картинок. Хранилище недоступно совсем (частный режим,
+ * запрет) — работаем в памяти, ничего не удаляя.
+ */
+function save() {
+  for (let i = 0; i <= RESULTS_MAX + 1; i++) {
+    try { localStorage.setItem(KEY, JSON.stringify(db)); return true; } catch {
+      if (!storageWorks() || !evictOldest()) return false;
+    }
+  }
+  return false;
+}
+/** Порядок в хранилище: базы прежних версий каталога и картинки удалённых примерок только занимают место */
+function tidyStorage() {
+  try {
+    const mine = new Set((db.results || []).map((r) => imgKey(r.id)));
+    const drop = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i) || '';
+      if (!k.startsWith('noir_demo_db')) continue;
+      if (k === KEY || mine.has(k)) continue;
+      drop.push(k);
+    }
+    drop.forEach((k) => localStorage.removeItem(k));
+  } catch { /* ignore */ }
+}
+/** Прежний формат: картинки примерок лежали внутри базы. Выносим их по отдельным ключам. */
+function migrateResults() {
+  const inline = (db.results || []).filter((r) => r.image);
+  if (!inline.length) return;
+  const data = inline.map((r) => { const d = r.image; delete r.image; return [r.id, d]; });
+  save(); // база без картинок — место освободилось
+  data.forEach(([id, d]) => { if (db.results.some((r) => r.id === id)) putImage(id, d); });
+  save();
+}
+/** Копия примерки для хранения: не больше 1024 px по длинной стороне, JPEG. Результат на экране остаётся в полном размере. */
+async function compactImage(dataUrl, max = 1024, q = 0.82) {
+  if (typeof document === 'undefined' || dataUrl.length < 200000) return dataUrl;
+  try {
+    const img = await new Promise((res, rej) => { const el = new Image(); el.onload = () => res(el); el.onerror = rej; el.src = dataUrl; });
+    const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const out = c.toDataURL('image/jpeg', q);
+    return out.length < dataUrl.length ? out : dataUrl;
+  } catch { return dataUrl; }
+}
 const DEMO_ACCOUNTS = { customer: ['demo@noirfit.kg', 'demo12345'], admin: ['admin@noirfit.kg', 'NoirAdmin2026'] };
 function fresh() {
   const d = { seq: 1, users: [], brands: [], categories: [], products: [], images: [], favorites: [], addresses: [], cart: { items: [], promo: null, userId: null }, promos: [], orders: [], sessions: [], results: [], userId: null };
@@ -77,8 +155,19 @@ function fresh() {
   return d;
 }
 function load() {
-  try { const s = localStorage.getItem(KEY); if (s) { db = JSON.parse(s); return; } } catch { /* ignore */ }
-  db = fresh(); save();
+  try {
+    const s = localStorage.getItem(KEY);
+    if (s) {
+      db = JSON.parse(s);
+      // давно закрытые сессии примерки только раздувают базу (каждое сохранение записывает её целиком)
+      const day = Date.now() - 24 * 3600 * 1000;
+      const live = new Set((db.results || []).map((r) => r.sessionId));
+      db.sessions = (db.sessions || []).filter((x) => x.expires > day || live.has(x.id)).slice(-40);
+      migrateResults(); tidyStorage();
+      return;
+    }
+  } catch { /* ignore */ }
+  db = fresh(); tidyStorage(); save();
 }
 const nextId = () => db.seq++;
 const me = () => db.users.find((u) => u.id === db.userId) || null;
@@ -327,10 +416,15 @@ on('GET', '/api/account/tryons', () => {
   const u = needUser(); const all = catalog({ all: true });
   return db.results.filter((r) => r.userId === u.id).slice().reverse().map((r) => {
     const p = all.find((x) => x.id === r.productId); const c = p && p.colors.find((x) => x.id === r.colorId);
-    return { id: r.id, kind: r.kind, image: r.image, createdAt: r.created_at, product: p ? { slug: p.slug, name: p.name, brand: p.brand, price: p.price } : null, color: c ? { name: c.name, hex: c.hex } : null };
-  });
+    return { id: r.id, kind: r.kind, image: resultImage(r), createdAt: r.created_at, product: p ? { slug: p.slug, name: p.name, brand: p.brand, price: p.price } : null, color: c ? { name: c.name, hex: c.hex } : null };
+  }).filter((r) => r.image); // картинку могла вытеснить другая вкладка — пустые карточки не показываем
 });
-on('DELETE', '/api/account/tryons/:id', (q, b, p) => { const u = needUser(); db.results = db.results.filter((r) => !(r.id === Number(p.id) && r.userId === u.id)); return { ok: true }; });
+on('DELETE', '/api/account/tryons/:id', (q, b, p) => {
+  const u = needUser();
+  db.results.filter((r) => r.id === Number(p.id) && r.userId === u.id).forEach((r) => dropImage(r.id));
+  db.results = db.results.filter((r) => !(r.id === Number(p.id) && r.userId === u.id));
+  return { ok: true };
+});
 
 /* корзина */
 on('GET', '/api/cart', () => cartView());
@@ -417,14 +511,20 @@ const sess = (token) => {
     db.sessions.push(s);
   }
   if (!s) fail(404, 'SESSION_NOT_FOUND');
-  if (Date.now() > s.expires) fail(410, 'SESSION_EXPIRED');
+  if (Date.now() > s.expires) {
+    // В демо-версии нет сервера, который выдал бы новую ссылку: старая (из истории, из чата, со слайда, вкладка открыта
+    // больше получаса) должна просто открыть примерочную снова, а не упираться в «срок действия истёк».
+    // В полной версии (npm start) срок жизни ссылки проверяет сервер — там всё строго.
+    const t = Date.now();
+    Object.assign(s, { created: t, expires: t + 30 * 60000, status: 'pending', events: [] });
+  }
   return s;
 };
 const ev = (s, type, data = {}) => { s.events.push({ type, data, at: Date.now() }); s.events = s.events.slice(-40); };
 on('GET', '/api/tryon/sessions/:id', (q, b, p) => {
   const s = db.sessions.find((x) => x.id === p.id);
   if (!s) fail(404, 'SESSION_NOT_FOUND');
-  return { id: s.id, status: Date.now() > s.expires ? 'expired' : s.status, expiresAt: s.expires, events: s.events, results: db.results.filter((r) => r.sessionId === s.id).slice().reverse().map((r) => ({ id: r.id, kind: r.kind, image: r.image })), cart: cartView() };
+  return { id: s.id, status: Date.now() > s.expires ? 'expired' : s.status, expiresAt: s.expires, events: s.events, results: db.results.filter((r) => r.sessionId === s.id).slice().reverse().map((r) => ({ id: r.id, kind: r.kind, image: resultImage(r) })).filter((r) => r.image), cart: cartView() };
 });
 on('GET', '/api/m/:token', (q, b, p) => {
   const s = sess(p.token);
@@ -438,12 +538,15 @@ on('POST', '/api/m/:token/event', (q, b, p) => {
   if (b.type === 'product' && b.data?.productId) { s.productId = Number(b.data.productId); s.colorId = b.data.colorId || null; }
   return { ok: true };
 });
-on('POST', '/api/m/:token/results', (q, b, p) => {
+on('POST', '/api/m/:token/results', async (q, b, p) => {
   const s = sess(p.token);
   if (!/^data:image\//.test(String(b.image || ''))) fail(400, 'INVALID_IMAGE');
-  const r = { id: nextId(), userId: db.userId || null, sessionId: s.id, productId: Number(b.productId), colorId: Number(b.colorId), kind: 'ar', image: b.image, created_at: now() };
+  const image = await compactImage(b.image);
+  const r = { id: nextId(), userId: db.userId || null, sessionId: s.id, productId: Number(b.productId), colorId: Number(b.colorId), kind: 'ar', created_at: now() };
   db.results.push(r);
-  return { id: r.id, image: r.image, kind: 'ar', savedToAccount: !!r.userId };
+  while (db.results.length > RESULTS_MAX) evictOldest(r.id);
+  putImage(r.id, image);
+  return { id: r.id, image, kind: 'ar', savedToAccount: !!r.userId };
 });
 on('POST', '/api/m/:token/ai', () => fail(503, 'AI_NOT_CONFIGURED'));
 on('POST', '/api/tryon/live-token', () => fail(503, 'LIVE_NOT_CONFIGURED'));
@@ -650,7 +753,7 @@ export function installDemo() {
   // учебные аккаунты демо-версии: данные живут только в этом браузере, поэтому вход в них — в один клик
   window.__NOIR_DEMO_ACCOUNTS = DEMO_ACCOUNTS;
   window.__NOIR_MEDIA = mediaUrl;
-  window.__NOIR_DEMO_RESET = () => { db = fresh(); save(); mediaCache.clear(); };
+  window.__NOIR_DEMO_RESET = () => { db = fresh(); memImages.clear(); tidyStorage(); save(); mediaCache.clear(); };
   window.__NOIR_DEMO_API = async (path, method, body) => {
     const url = new URL(path, 'http://local');
     for (const r of routes) {
@@ -659,7 +762,7 @@ export function installDemo() {
       if (!m) continue;
       const params = Object.fromEntries(r.keys.map((k, i) => [k, decodeURIComponent(m[i + 1])]));
       await new Promise((res) => setTimeout(res, 60));
-      const out = r.fn(Object.fromEntries(url.searchParams), body || {}, params);
+      const out = await r.fn(Object.fromEntries(url.searchParams), body || {}, params);
       if (method !== 'GET') save();
       return JSON.parse(JSON.stringify(out ?? { ok: true }));
     }

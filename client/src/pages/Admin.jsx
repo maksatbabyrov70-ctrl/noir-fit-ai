@@ -5,7 +5,7 @@ import { get, post, put, del, fileToDataUrl } from '../lib/api.js';
 import { Spinner, Empty, Field, Modal, ColorDot } from '../components/Ui.jsx';
 import { OrderItems } from './Shop.jsx';
 import { BrandLogo } from './Brands.jsx';
-import { date, confirmAction } from '../lib/format.js';
+import { date, confirmAction, sized } from '../lib/format.js';
 import { IconPlus, IconTrash, IconEdit, IconImage, IconCheck, IconArrow } from '../components/Icons.jsx';
 import { loadImage } from '../lib/tryon-engine.js';
 
@@ -91,7 +91,7 @@ function Products() {
           <tbody>
             {rows.map((p) => (
               <tr key={p.id} className={p.active ? '' : 'inactive'}>
-                <td><img src={p.image} alt="" className="thumb" /></td>
+                <td><img src={sized(p.image, 56)} alt="" className="thumb" loading="lazy" decoding="async" /></td>
                 <td><Link to={`/admin/products/${p.id}`}>{tr(p.name)}</Link><div className="dots">{p.colors.map((c) => <ColorDot key={c.id} hex={c.hex} size="sm" title={tr(c.name)} />)}</div></td>
                 <td>{p.brand.name}</td><td>{tr(p.category.name)}</td>
                 <td className="num">{fmt(p.price)}</td>

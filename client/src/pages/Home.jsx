@@ -1,10 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useApp } from '../lib/store.jsx';
 import { Link } from '../lib/router.jsx';
 import { get } from '../lib/api.js';
 import { ProductGrid } from '../components/ProductCard.jsx';
 import { Spinner, Price, GridSkeleton } from '../components/Ui.jsx';
-import { media } from '../lib/format.js';
+import { media, sized, cardCss } from '../lib/format.js';
 import { IconArrow, IconSpark, IconTruck, IconShield, IconQr } from '../components/Icons.jsx';
 
 const isPhoto = (url) => /images\.pexels\.com|\/uploads\/products\//.test(url || '');
@@ -21,15 +21,30 @@ function Stage({ items, total, brands }) {
   const { t, tr } = useApp();
   const [idx, setIdx] = useState(0);
   const [auto, setAuto] = useState(() => !prefersStill());
+  // первый экран ушёл из вида (страницу пролистали) — смена слайдов и анимации останавливаются: телефон не работает впустую
+  const [seen, setSeen] = useState(true);
+  const box = useRef(null);
   useEffect(() => {
-    if (!auto || items.length < 2) return undefined;
+    if (!box.current || typeof IntersectionObserver !== 'function') return undefined;
+    const io = new IntersectionObserver((es) => setSeen(es[es.length - 1].isIntersecting), { threshold: 0.05 });
+    io.observe(box.current);
+    return () => io.disconnect();
+  }, []);
+  useEffect(() => {
+    if (!auto || !seen || items.length < 2) return undefined;
     const id = setTimeout(() => setIdx((i) => (i + 1) % items.length), SLIDE);
     return () => clearTimeout(id);
-  }, [idx, auto, items.length]);
+  }, [idx, auto, seen, items.length]);
+  // фото слайда грузится, когда до него дошла очередь (текущий и следующий), а не все сразу при открытии страницы
+  const [shown, setShown] = useState(() => new Set([0, 1]));
+  useEffect(() => {
+    const next = (idx + 1) % Math.max(1, items.length);
+    setShown((sh) => (sh.has(idx) && sh.has(next) ? sh : new Set([...sh, idx, next])));
+  }, [idx, items.length]);
   const p = items[idx] || null;
   const pick = (i) => { setIdx(i); setAuto(false); };
   return (
-    <section className="hero stage">
+    <section className={`hero stage${seen ? '' : ' paused'}`} ref={box}>
       <div className="container stage-grid">
         <div className="stage-copy">
           <h1>{t('home.h1')}</h1>
@@ -42,7 +57,7 @@ function Stage({ items, total, brands }) {
         </div>
         <figure className="stage-frame">
           {items.map((it, i) => (
-            <img key={it.id} className={i === idx ? 'on' : ''} src={media(it.image)} alt={i === idx ? tr(it.name) : ''} aria-hidden={i !== idx} />
+            <img key={it.id} className={i === idx ? 'on' : ''} src={shown.has(i) ? media(it.image) : undefined} decoding="async" alt={i === idx ? tr(it.name) : ''} aria-hidden={i !== idx} />
           ))}
           {items.length > 1 && (
             <div className="stage-bars" role="group" aria-label={t('home.popular')}>
@@ -110,7 +125,7 @@ function CategoryTile({ c }) {
   }, [c.slug]);
   return (
     <Link to={`/catalog?category=${c.slug}`} className="cx-tile">
-      <div className="cx-media">{img && <img src={media(img)} alt="" loading="lazy" />}</div>
+      <div className="cx-media">{img && <img src={sized(media(img), cardCss())} alt="" loading="lazy" decoding="async" />}</div>
       <h3>{tr(c.name)}</h3>
       <span>{t('home.items', { n: c.count })}</span>
     </Link>

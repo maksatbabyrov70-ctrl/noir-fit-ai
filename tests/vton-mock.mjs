@@ -226,10 +226,10 @@ const img = await p.evaluate(() => { const i = document.querySelector('.cam-resu
 ok(img.src.startsWith('data:image/jpeg') && img.w === 768 && img.h === 1024, `результат скопирован к себе и открывается (${img.w}×${img.h})`);
 ok((await p.locator('.cam-result a[download]').count()) === 1, 'кнопка «Скачать» у результата');
 await p.screenshot({ path: `${OUT}/04-result.png` });
-ok(/Точнее — через Google Gemini/.test(await p.textContent('.cam-result .res-better')) && /\$0\.05/.test(await p.textContent('.cam-result .res-better')), 'под результатом бесплатной нейросети — как получить точнее (Gemini, цена)');
+ok(/Точнее — через Google Gemini/.test(await p.textContent('.cam-result .res-better')) && /\$0\.06/.test(await p.textContent('.cam-result .res-better')), 'под результатом бесплатной нейросети — как получить точнее (Gemini, цена)');
 await p.click('.cam-result .res-better-btn');
 await p.waitForSelector('.gemini-settings');
-ok((await p.locator('.gemini-model').count()) === 2 && /Nano Banana 2\.1/.test(await p.textContent('.gemini-models')) && /рекомендую/.test(await p.textContent('.gemini-models')), 'кнопка открывает подключение Gemini: Nano Banana 2.1 (рекомендую) и Pro');
+ok((await p.locator('.gemini-models:not(.gemini-sizes) .gemini-model').count()) === 2 && (await p.locator('.gemini-sizes .gemini-model').count()) === 2 && /Nano Banana 2\.1/.test(await p.locator('.gemini-models').first().textContent()) && /рекомендую/.test(await p.locator('.gemini-models').first().textContent()), 'кнопка открывает подключение Gemini: Nano Banana 2.1 (рекомендую) и Pro, чёткость 1K или 2K');
 await p.click('.modal-head .icon-btn');
 await p.waitForSelector('.gemini-settings', { state: 'detached' });
 await p.click('.cam-result .cam-btn');

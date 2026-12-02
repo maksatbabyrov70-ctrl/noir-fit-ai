@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useApp } from '../lib/store.jsx';
 import { Link } from '../lib/router.jsx';
 import { get } from '../lib/api.js';
-import { media } from '../lib/format.js';
+import { media, sized } from '../lib/format.js';
 import { Price } from './Ui.jsx';
 import { ColorSizePicker } from '../pages/Product.jsx';
 import { IconBag, IconArrow } from './Icons.jsx';
@@ -54,7 +54,7 @@ export function TryOnCatalog({ current, onPick, filter = null, compact = false }
         {items && shown.length === 0 && <p className="toc-empty">{t('search.nothing')}</p>}
         {shown.map((p) => (
           <button key={p.id} type="button" className={`toc-card ${current && current.id === p.id ? 'on' : ''} ${loading === p.id ? 'busy' : ''}`} onClick={() => pick(p)} aria-pressed={!!(current && current.id === p.id)}>
-            <span className="toc-img"><img src={media(pic(p))} alt="" loading="lazy" /></span>
+            <span className="toc-img"><img src={sized(media(pic(p)), 112)} alt="" loading="lazy" decoding="async" /></span>
             <small>{p.brand.name}</small>
             <span className="toc-name">{tr(p.name)}</span>
             <Price price={p.price} oldPrice={p.oldPrice} />
