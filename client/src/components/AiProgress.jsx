@@ -163,7 +163,8 @@ export const reasonKey = (code) => ({
   VTON_QUOTA: 'vton.why.quota', VTON_RATE: 'vton.why.rate', VTON_DOWN: 'vton.why.down', VTON_NETWORK_FAIL: 'vton.why.net',
   VTON_TIMEOUT: 'vton.why.timeout', VTON_TOKEN: 'vton.why.token', VTON_PROTOCOL: 'vton.why.down',
   GEMINI_KEY: 'vton.why.gKey', GEMINI_BILLING: 'vton.why.gBilling', GEMINI_REGION: 'vton.why.gRegion', GEMINI_REFERRER: 'vton.why.gReferrer',
-  GEMINI_RATE: 'vton.why.gRate', GEMINI_MODEL: 'vton.why.gModel', GEMINI_NOIMAGE: 'vton.why.gNoImage',
+  GEMINI_RATE: 'vton.why.gRate', GEMINI_MODEL: 'vton.why.gModel', GEMINI_NOIMAGE: 'vton.why.gNoImage', GEMINI_NOVIDEO: 'vton.why.gNoVideo',
+  VIDEO_SOURCE: 'vton.why.source',
 }[code] || 'vton.why.failed');
 
 // ошибки Gemini, которые исправляются в настройках ключа (а не повтором)

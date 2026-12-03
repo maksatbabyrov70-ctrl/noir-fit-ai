@@ -5,6 +5,7 @@ import { LiveSettings } from './LiveAI.jsx';
 import { liveKey } from '../lib/live.js';
 import { geminiKey, geminiModel, geminiCost } from '../lib/gemini.js';
 import { hfToken } from '../lib/vton.js';
+import { omniCost } from '../lib/video.js';
 import { IconSpark, IconCamera } from './Icons.jsx';
 
 /**
@@ -24,7 +25,8 @@ export function AiSetupCards() {
       : { on: false, text: t('setup.photoFree') };
   const video = f.live ? { on: true, text: t('setup.videoServer') }
     : dOn ? { on: true, text: t('setup.videoOn') }
-      : { on: false, text: t('setup.videoFree') };
+      : geminiKey.get() ? { on: true, text: t('setup.videoGemini', { p: omniCost() }) }
+        : { on: false, text: t('setup.videoFree') };
   return (
     <>
       <div className="card ai-setup" data-ai="photo">

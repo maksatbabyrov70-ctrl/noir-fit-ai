@@ -16,7 +16,7 @@
     "test": "node tests/i18n-check.mjs && node tests/api.test.mjs && node tests/gemini-server.mjs",
     "check:ai": "node scripts/check-ai.mjs",
     "catalog": "node scripts/make-catalog.mjs",
-    "test:ui": "node scripts/build-demo.mjs && node tests/vton-mock.mjs && node tests/gemini-mock.mjs && node tests/garment-cut.mjs && node tests/halo.mjs && node tests/ai-look.mjs && node tests/live-mock.mjs && node tests/demo-flow.mjs && node tests/perf.mjs"
+    "test:ui": "node scripts/build-demo.mjs && node tests/vton-mock.mjs && node tests/gemini-mock.mjs && node tests/video-mock.mjs && node tests/garment-cut.mjs && node tests/halo.mjs && node tests/ai-look.mjs && node tests/live-mock.mjs && node tests/demo-flow.mjs && node tests/perf.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.25.0",

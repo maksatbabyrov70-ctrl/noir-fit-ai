@@ -84,6 +84,9 @@ async function call(url, init, { signal = null, timeoutMs = 120000 } = {}) {
   }
 }
 
+/** Тот же запрос — для других обращений к Google (AI-видео в lib/video.js) */
+export const geminiCall = call;
+
 /** Ответ Google с ошибкой → понятная причина (технические подробности остаются в detail) */
 export function geminiError(res) {
   const e = (res.json && res.json.error) || {};

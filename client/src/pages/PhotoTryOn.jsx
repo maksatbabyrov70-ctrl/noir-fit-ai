@@ -7,6 +7,7 @@ import { vtonSupports, hfToken, garmentInput } from '../lib/vton.js';
 import { geminiCost } from '../lib/gemini.js';
 import AiProgress, { Compare, useAiGenerate, AiStatus, HfTokenModal, useVtonError, AiError, GeminiKeyModal, useGeminiOn, geminiNote, reasonKey } from '../components/AiProgress.jsx';
 import { TryOnCatalog, TryOnProduct, ModeSwitch } from '../components/TryOnCatalog.jsx';
+import { AiVideo } from '../components/AiVideo.jsx';
 import { GROUP, loadImage, garmentSource, garmentPreview, fitOnPhoto, garmentForAi } from '../lib/tryon-engine.js';
 import { IconBack, IconCamera, IconDownload, IconBag, IconClose, IconImage, IconSpark } from '../components/Icons.jsx';
 
@@ -62,6 +63,9 @@ export function AiResult({ result, product, onClose, onBuy, children }) {
           <button className="cam-btn" onClick={onClose} aria-label={t('common.close')}><IconClose /></button>
         </div>
         {result.before ? <Compare before={result.before} after={result.image} /> : <img src={result.image} alt="" />}
+        {/* настоящее AI-видео: нейросеть «оживляет» это фото. Кнопка сразу под фото, чтобы её не искать.
+            Фото с чужого сервера (remote) браузер прочитать не даст — там кнопки нет */}
+        {ai && !result.remote && <AiVideo image={result.image} />}
         {ai && <p className="small res-meta">{t('res.aiMeta', { s: result.seconds || '—' })}{result.garment === 'drawing' ? ` ${t('res.drawing')}` : result.garment === 'photo' ? ` ${t('res.photo')}` : result.garment === 'catalog' ? ` ${t('res.catalog')}` : ''}</p>}
         {ai && result.notice && <p className="small res-notice">{t('gemini.fellBack', { why: t(reasonKey(result.notice.code)) })}</p>}
         {better && (

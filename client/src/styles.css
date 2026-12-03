@@ -1883,3 +1883,21 @@ h1 { font-size: clamp(26px, 2.6vw, 36px); }
 .gemini-sizes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .gemini-sizes .gemini-model { grid-template-columns: auto minmax(0, 1fr); }
 @media (max-width: 420px) { .gemini-sizes { grid-template-columns: minmax(0, 1fr); } }
+
+/* AI-видео под результатом примерки: кнопка, ход генерации, готовый ролик */
+.ai-video { display: flex; flex-direction: column; gap: 10px; padding-bottom: 12px; border-bottom: 1px solid rgba(255, 255, 255, .14); }
+.ai-video-note { margin: 0; color: rgba(255, 255, 255, .7); line-height: 1.45; }
+.ai-video-notice { margin: 0; padding-left: 10px; border-left: 2px solid #ffcc00; color: rgba(255, 255, 255, .78); line-height: 1.45; }
+.ai-video-link { display: inline; padding: 0; border: 0; background: none; color: #fff; font: inherit; font-weight: 700; text-align: left; text-decoration: underline; text-decoration-color: var(--cobalt); text-decoration-thickness: 2px; text-underline-offset: 3px; cursor: pointer; }
+.ai-video-player { width: 100%; max-height: 62vh; background: #000; border-radius: 4px; }
+.ai-video-wait { align-items: center; text-align: center; padding: 16px 0 6px; }
+.ai-video-wait strong { font-size: 15px; font-weight: 600; line-height: 1.35; }
+.ai-video-error { padding: 10px 12px; border-left: 2px solid #ffcc00; background: rgba(255, 204, 0, .08); }
+.ai-video-error strong { display: block; margin-bottom: 4px; font-size: 14px; }
+.ai-video-error p { margin: 0; color: rgba(255, 255, 255, .8); line-height: 1.45; }
+.ai-video-error details { margin-top: 6px; color: rgba(255, 255, 255, .6); }
+.ai-video-error code { display: block; margin-top: 4px; font-size: 11px; word-break: break-word; white-space: pre-wrap; }
+.ai-video-res { display: flex; gap: 8px; flex-wrap: wrap; }
+.ai-video-res .chip { gap: 6px; align-items: center; background: transparent; color: #fff; border-color: rgba(255, 255, 255, .3); cursor: pointer; font-size: 13px; }
+.ai-video-res .chip.on { border-color: #fff; background: rgba(255, 255, 255, .12); }
+.ai-video-res input { accent-color: var(--cobalt); }

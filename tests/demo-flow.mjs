@@ -117,7 +117,7 @@ await d.waitForSelector('.ai-setup[data-ai=video]');
 const photoCard = await d.textContent('.ai-setup[data-ai=photo]');
 const videoCard = await d.textContent('.ai-setup[data-ai=video]');
 ok(/Hugging Face/.test(photoCard) && /Подключить Gemini/.test(photoCard), 'AI-фото: сейчас бесплатные нейросети, рядом — «Подключить Gemini»');
-ok(/AI-образ/.test(videoCard) && /Подключить Decart/.test(videoCard), 'AI-видео: сейчас бесплатный AI-образ, рядом — «Подключить Decart»');
+ok(/Сейчас: бесплатный ролик из AI-фото \(Wan 2\.2\)/.test(videoCard) && /нейросеть снимает короткий ролик/.test(videoCard) && /Подключить Decart/.test(videoCard), 'AI-видео: сейчас бесплатный ролик из AI-фото (Wan 2.2), рядом — «Подключить Decart» для живого видео');
 await d.click('.ai-setup[data-ai=photo] .btn');
 await d.waitForSelector('.modal input');
 ok(/Gemini/.test(await d.textContent('.modal')) && (await d.locator('.modal input[type=password], .modal input[type=text]').count()) >= 1, 'ключ Gemini вводит сам пользователь в окне настройки');
