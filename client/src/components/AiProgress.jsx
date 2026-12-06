@@ -3,6 +3,7 @@ import { useApp } from '../lib/store.jsx';
 import { Modal } from './Ui.jsx';
 import { freeTryOn, checkModels, hfToken, vtonModelsFor } from '../lib/vton.js';
 import { geminiKey, geminiModel, geminiCost, GEMINI_MODELS, GEMINI_SIZES, checkGeminiKey } from '../lib/gemini.js';
+import { useKeepAwake } from '../lib/awake.js';
 
 /** Подключён ли свой ключ Gemini (обновляется сразу после сохранения или удаления ключа) */
 export function useGeminiOn() {
@@ -134,6 +135,7 @@ export function useAiGenerate() {
   const [state, setState] = useState({ busy: false, stage: null, shot: null, error: null });
   const ctl = useRef(null);
   const last = useRef(null);
+  useKeepAwake(state.busy); // пока нейросеть рисует фото, экран телефона не гаснет
   const run = useCallback(async (params) => {
     if (ctl.current) ctl.current.abort();
     const ac = new AbortController();

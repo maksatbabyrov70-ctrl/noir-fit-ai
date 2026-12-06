@@ -2,7 +2,8 @@
 // подменяются, код сайта работает по-настоящему. Проверяется: кнопка под AI-фото, первый кадр 9:16,
 // запрос в бесплатную нейросеть (поля подставляются по описанию самого Space, в том числе у копии с другим
 // порядком полей), готовый ролик в <video>, лимит, отмена, запрос в Gemini (тот же ключ, цена, качество),
-// переход с Gemini на бесплатную нейросеть с названной причиной, ссылка на файл вместо самого ролика.
+// ролик 1080p и 8 секунд (первый кадр 1080×1920, файл по ссылке), запасные пути получения ролика без повторной
+// оплаты, переход с Gemini на бесплатную нейросеть с названной причиной, экран не гаснет во время генерации.
 // Ключ не должен уходить никуда, кроме Google. Настоящих нейросетей этот тест не вызывает.
 // Запуск: node scripts/build-demo.mjs && node tests/video-mock.mjs
 import { createRequire } from 'module';
@@ -20,6 +21,7 @@ fs.mkdirSync(OUT, { recursive: true });
 let passed = 0, failed = 0;
 const ok = (c, msg) => { if (c) { passed++; console.log('  ✓', msg); } else { failed++; console.log('  ✗', msg); } };
 const PHOTO = fs.readFileSync(path.resolve('tests/fixtures/vton-result.jpg'));
+const PHOTO_2K = fs.readFileSync(path.resolve('tests/fixtures/vton-result-2k.jpg')); // 1536×2048 — как AI-фото в чёткости 2K
 const CLIP = fs.readFileSync(path.resolve('tests/fixtures/ai-video.mp4')); // 180×320, 1 секунда
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const KEY = 'AIzaSyTEST-key_0123456789abcdefghijklm';
@@ -39,6 +41,9 @@ const FAKES = () => {
     return c.toDataURL('image/png');
   };
   try { sessionStorage.setItem('noir_demo_banner', '0'); } catch { /* ignore */ }
+  // «не гасить экран»: считаем, сколько раз сайт попросил и сколько раз отпустил
+  window.__wake = { asked: 0, released: 0 };
+  try { Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request: async () => { window.__wake.asked++; return { release: async () => { window.__wake.released++; }, addEventListener() {} }; } } }); } catch { /* ignore */ }
 };
 
 /* ---------- «Hugging Face Spaces» ---------- */
@@ -118,14 +123,15 @@ async function hfSpace(route) {
     await wait(plan === 'slow' ? 20000 : 500);
     return route.fulfill({ status: 200, contentType: 'text/event-stream', headers: cors, body: msgs.map((x) => `data: ${JSON.stringify(x)}\n\n`).join('') }).catch(() => {});
   }
-  if (p.startsWith('/file=')) return /\.mp4$/.test(p) ? route.fulfill({ status: 200, contentType: 'video/mp4', headers: cors, body: CLIP }) : route.fulfill({ status: 200, contentType: 'image/jpeg', headers: cors, body: PHOTO });
+  if (p.startsWith('/file=')) return /\.mp4$/.test(p) ? route.fulfill({ status: 200, contentType: 'video/mp4', headers: cors, body: CLIP }) : route.fulfill({ status: 200, contentType: 'image/jpeg', headers: cors, body: PHOTO_2K });
   return route.fulfill({ status: 404, headers: cors, body: 'nf' });
 }
 
 /* ---------- «Google Gemini API» ---------- */
-const gem = { plan: 'ok', log: [] };
-const setGem = (plan) => { gem.plan = plan; gem.log = []; };
+const gem = { plan: 'ok', log: [], polls: 0 };
+const setGem = (plan) => { gem.plan = plan; gem.log = []; gem.polls = 0; };
 const videos = () => gem.log.filter((x) => x.video);
+const INLINE = () => ({ type: 'video', mime_type: 'video/mp4', data: CLIP.toString('base64') });
 async function google(route) {
   const req = route.request();
   const u = new URL(req.url());
@@ -136,7 +142,18 @@ async function google(route) {
   const entry = { method: req.method(), path: u.pathname, key, query: u.search };
   gem.log.push(entry);
   if (u.pathname === '/v1beta/models') return json({ models: [{ name: 'models/gemini-nano-banana-2.1' }, { name: 'models/gemini-omni-1.2-flash' }] });
-  if (/^\/v1beta\/files\/.+:download$/.test(u.pathname)) { entry.file = true; return key === KEY ? route.fulfill({ status: 200, contentType: 'video/mp4', headers: cors, body: CLIP }) : json({ error: { code: 403, message: 'forbidden' } }, 403); }
+  if (/^\/v1beta\/files\/.+:download$/.test(u.pathname)) {
+    entry.file = true;
+    if (gem.plan === 'nofile') return json({ error: { code: 403, message: 'forbidden', status: 'PERMISSION_DENIED' } }, 403);
+    return key === KEY ? route.fulfill({ status: 200, contentType: 'video/mp4', headers: cors, body: CLIP }) : json({ error: { code: 403, message: 'forbidden' } }, 403);
+  }
+  // запись о генерации: в ней ролик лежит целиком, даже если в ответе была только ссылка
+  const one = /^\/v1beta\/interactions\/([^/]+)$/.exec(u.pathname);
+  if (one && req.method() === 'GET') {
+    entry.get = one[1];
+    if (one[1] === 'v1_wait' && gem.polls++ < 1) return json({ id: 'v1_wait', status: 'in_progress', steps: [] });
+    return json({ id: one[1], status: 'completed', steps: [{ type: 'thought', signature: 'x' }, { type: 'model_output', content: [INLINE()] }] });
+  }
   if (u.pathname !== '/v1beta/interactions') return json({ error: { code: 404, message: 'not found', status: 'NOT_FOUND' } }, 404);
   entry.body = JSON.parse(req.postData() || '{}');
   entry.video = !!(entry.body.response_format && entry.body.response_format.type === 'video');
@@ -145,8 +162,14 @@ async function google(route) {
   if (gem.plan === 'billing') return json({ error: { code: 402, message: 'Payment required: no available credits on the billing account.', status: 'FAILED_PRECONDITION' } }, 402);
   if (gem.plan === 'novideo') return json({ status: 'failed', steps: [{ type: 'model_output', content: [{ type: 'text', text: 'I cannot animate photos of recognizable people.' }] }] });
   if (gem.plan === 'uri') return json({ status: 'completed', steps: [{ type: 'model_output', content: [{ type: 'video', mime_type: 'video/mp4', uri: 'https://generativelanguage.googleapis.com/v1beta/files/abc123:download?alt=media' }] }] });
+  // строгий Google: не знает дополнительных настроек — отклоняет запрос до генерации
+  if (gem.plan === 'strict' && ['store', 'background', 'stream'].some((k) => k in entry.body)) return json({ error: { code: 400, message: 'Invalid JSON payload received. Unknown name "background": Cannot find field.', status: 'INVALID_ARGUMENT' } }, 400);
+  // фоновый режим: Google отвечает сразу, ролик готов позже
+  if (gem.plan === 'pending') return json({ id: 'v1_wait', status: 'in_progress', steps: [] });
+  // просили ссылку (ролик 1080p) → ссылка на файл и номер записи
+  if (entry.body.response_format.delivery === 'uri') return json({ id: 'v1_big', status: 'completed', model: 'gemini-omni-1.2-flash', object: 'interaction', steps: [{ type: 'user_input' }, { type: 'thought', signature: 'x' }, { type: 'model_output', content: [{ type: 'video', mime_type: 'video/mp4', uri: 'https://generativelanguage.googleapis.com/v1beta/files/big123:download?alt=media' }] }] });
   // как у Google: шаг размышления, затем готовый ролик в шаге model_output
-  return json({ id: 'v1_video', status: 'completed', steps: [{ type: 'thought', signature: 'x' }, { type: 'model_output', content: [{ type: 'text', text: 'Done.' }, { type: 'video', mime_type: 'video/mp4', data: CLIP.toString('base64') }] }] });
+  return json({ id: 'v1_video', status: 'completed', steps: [{ type: 'thought', signature: 'x' }, { type: 'model_output', content: [{ type: 'text', text: 'Done.' }, INLINE()] }] });
 }
 
 const browser = await pw.chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required'] });
@@ -196,8 +219,10 @@ await p.click('.pp-step .btn-ai');
 await p.waitForSelector('.cam-result .compare', { timeout: 20000 });
 await waitState('idle', 5000);
 const idle = await text();
-ok(/Снять AI-видео из этого фото/.test(idle) && /Бесплатно: нейросеть Wan 2\.2 оживит это фото — ролик 3 секунды/.test(idle) && /1–2 ролика в день/.test(idle) && /с ключом Gemini, около \$0\.28 за ролик/.test(idle),
+ok(/Снять AI-видео из этого фото/.test(idle) && /Бесплатно: нейросеть Wan 2\.2 оживит это фото — ролик 3 секунды/.test(idle) && /1–2 ролика в день/.test(idle) && /Чётче \(до 1080p\) и без дневного лимита — с ключом Gemini, около \$0\.28 за ролик/.test(idle),
   'под результатом AI-фото — кнопка «Снять AI-видео»: кто снимает, сколько ждать, какой лимит и сколько стоит платный вариант');
+const wake0 = await p.evaluate(() => ({ ...window.__wake }));
+ok(wake0.asked >= 1 && wake0.released === wake0.asked, `пока нейросеть рисовала AI-фото, экран не гас; после — блокировка отпущена (просили ${wake0.asked}, отпустили ${wake0.released})`);
 ok(!hf.joins.length && !gem.log.length, 'пока кнопка не нажата, ничего никуда не отправляется');
 await p.screenshot({ path: `${OUT}/01-idle.png` });
 
@@ -206,17 +231,21 @@ await p.click(`${box} [data-video-make]`);
 await waitState('busy', 5000);
 await p.waitForFunction(() => /Wan 2\.2/.test(document.querySelector('.cam-result .ai-video').textContent), null, { timeout: 8000 }).catch(() => {});
 const busy = await text();
+const wake1 = await p.evaluate(() => ({ ...window.__wake }));
 await waitState('done');
 let v = await video();
+const wake2 = await p.evaluate(() => ({ ...window.__wake }));
+ok(wake1.asked === wake0.asked + 1 && wake1.released === wake0.released && wake2.released === wake2.asked && /Не блокируйте экран и не сворачивайте страницу/.test(busy),
+  'пока снимается ролик, экран не гаснет и сказано не сворачивать страницу; ролик готов — блокировка отпущена');
 let j = hf.joins[0] || { data: [] };
 ok(/Wan 2\.2/.test(busy) && /Отменить/.test(busy) && /\d:\d\d/.test(busy) && !/-\d/.test(busy) && /на серверах Hugging Face/.test(busy), `во время генерации видно, что происходит и куда ушло фото, идёт время, есть «Отменить» («${busy.slice(0, 70)}»)`);
-ok(hf.uploads.length === 1 && hf.uploads[0].sub === WAN1 && hf.uploads[0].n === 1 && hf.uploads[0].size === '576x1024', `первый кадр — AI-фото, обрезанное по центру до 9:16 (${hf.uploads[0] && hf.uploads[0].size} из 768×1024)`);
+ok(hf.uploads.length === 1 && hf.uploads[0].sub === WAN1 && hf.uploads[0].n === 1 && hf.uploads[0].size === '720x1280', `первый кадр — AI-фото, обрезанное по центру до 9:16 (${hf.uploads[0] && hf.uploads[0].size} из 1536×2048)`);
 ok(j.sub === WAN1 && j.fn === 3 && j.trigger === 30 && j.data.length === 9 && j.data[0] && /f0\.jpg$/.test(j.data[0].path) && /turns the body/.test(j.data[1]) && j.data[2] === 4 && j.data[3] === NEG && j.data[4] === 3 && j.data[5] === 1 && j.data[6] === 1 && j.data[7] === 42 && j.data[8] === true,
   'запрос в Space: фото, описание движения, 4 шага и 3 секунды (меньше расход лимита), остальное — как задал автор Space');
 ok(v && v.blob && v.w === 180 && v.h === 320 && v.dur === 1 && v.loop && v.muted && v.inline && /^data:image\/jpeg/.test(v.poster), `готовый ролик открыт в плеере: ${v && v.w}×${v && v.h}, ${v && v.dur} с, по кругу, без звука`);
 const done = await text();
-ok(/AI-видео · Wan 2\.2 · 3 с · готово за \d+ с\./.test(done) && /Движения придумала нейросеть/.test(done) && (await p.getAttribute(`${box} a[download]`, 'href')).startsWith('blob:') && (await p.getAttribute(`${box} a[download]`, 'download')) === 'noir-fit-ai-video.mp4',
-  'под роликом честно написано, кто его снял и что движения придуманы нейросетью; есть «Скачать видео»');
+ok(/AI-видео · Wan 2\.2 · 3 с · готово за \d+ с\. Кадр 180×320\./.test(done) && /Движения придумала нейросеть/.test(done) && /Чётче \(до 1080p\)/.test(done) && (await p.getAttribute(`${box} a[download]`, 'href')).startsWith('blob:') && (await p.getAttribute(`${box} a[download]`, 'download')) === 'noir-fit-ai-video.mp4',
+  'под роликом честно написано, кто его снял, какой у него настоящий размер кадра и что движения придуманы нейросетью; есть «Скачать видео»');
 ok(!gem.log.length, 'без ключа Gemini в Google ничего не уходит');
 await p.screenshot({ path: `${OUT}/02-done.png` });
 
@@ -254,9 +283,11 @@ setHf(); setGem('ok');
 await setKey(KEY);
 await p.waitForFunction(() => /Gemini Omni Flash/.test(document.querySelector('.cam-result .ai-video').textContent), null, { timeout: 5000 });
 const paid = await text();
-ok(/Gemini Omni Flash снимет ролик 4 секунды в 720p: около \$0\.28\. Фото уйдёт в Google\./.test(paid) && (await p.locator(`${box} .ai-video-res input`).count()) === 2 && /720p — чётче · \$0\.28/.test(paid) && /360p — дешевле · \$0\.09/.test(paid),
-  'ключ подключён → ролик снимет Gemini: цена и качество на выбор видны до нажатия');
-await p.click(`${box} .ai-video-res label:last-child`);
+ok(/Gemini Omni Flash снимет ролик 4 секунды в 720p: около \$0\.28\. Фото уйдёт в Google\./.test(paid) && (await p.locator(`${box} .ai-video-res input`).count()) === 3 && (await p.locator(`${box} .ai-video-len input`).count()) === 2
+  && /360p · \$0\.09/.test(paid) && /720p · \$0\.28/.test(paid) && /1080p · \$0\.42/.test(paid) && /4 секунды/.test(paid) && /8 секунд/.test(paid) && !/увеличивает готовый ролик/.test(paid),
+  'ключ подключён → ролик снимет Gemini: чёткость (360p, 720p, 1080p), длина (4 или 8 секунд) и цена видны до нажатия');
+await p.screenshot({ path: `${OUT}/04-options.png` });
+await p.click(`${box} .ai-video-res label:has(input[value="360p"])`);
 await p.waitForFunction(() => /в 360p: около \$0\.09/.test(document.querySelector('.cam-result .ai-video').textContent), null, { timeout: 3000 }).catch(() => {});
 ok(/в 360p: около \$0\.09/.test(await text()) && (await p.evaluate(() => localStorage.getItem('noir_video_res'))) === '360p', 'выбрано 360p → цена пересчитана, выбор запомнен в этом браузере');
 await p.click(`${box} [data-video-make]`);
@@ -265,18 +296,66 @@ let g = videos()[0] || { body: { input: [], response_format: {} } };
 const img = g.body.input.find((x) => x.type === 'image') || {};
 const txt = (g.body.input.find((x) => x.type === 'text') || {}).text || '';
 ok(videos().length === 1 && g.path === '/v1beta/interactions' && g.key === KEY && !/key=/i.test(g.query) && g.body.model === 'gemini-omni-1.2-flash', 'один запрос в Interactions API Google: модель gemini-omni-1.2-flash, ключ в заголовке, а не в адресе');
-ok(img.mime_type === 'image/jpeg' && jpegSize(Buffer.from(img.data || '', 'base64')) === '576x1024' && /first frame/.test(txt) && /same face/.test(txt) && g.body.response_format.type === 'video' && g.body.response_format.duration === '4s' && g.body.response_format.resolution === '360p' && g.body.response_format.aspect_ratio === '9:16',
+ok(img.mime_type === 'image/jpeg' && jpegSize(Buffer.from(img.data || '', 'base64')) === '720x1280' && /first frame/.test(txt) && /same face/.test(txt) && g.body.response_format.type === 'video' && g.body.response_format.duration === '4s' && g.body.response_format.resolution === '360p' && g.body.response_format.aspect_ratio === '9:16',
   'в Google ушли первый кадр 9:16 и задание (сохранить лицо, вещь и фон); ролик 4 секунды, 360p, вертикальный');
+ok(g.body.store === false && g.body.background === false && g.body.stream === false && !('delivery' in g.body.response_format) && !gem.log.some((x) => x.get || x.file),
+  'обычный ролик: ответ сразу в запросе, у Google запрос не хранится (store=false) — как советует Google');
 v = await video();
 ok(v && v.blob && v.w === 180 && /AI-видео · Gemini Omni Flash · 4 с/.test(await text()) && !hf.joins.length, 'ролик от Gemini открыт в плеере, на Hugging Face ничего не отправлялось');
-await p.screenshot({ path: `${OUT}/04-gemini.png` });
+await p.screenshot({ path: `${OUT}/05-gemini.png` });
+
+console.log('\n▸ Максимум: 1080p и 8 секунд');
+setHf(); setGem('ok');
+await p.click(`${box} .ai-video-res label:has(input[value="1080p"])`);
+await p.click(`${box} .ai-video-len label:has(input[value="8"])`);
+await p.waitForFunction(() => /8 секунд в 1080p: около \$0\.83/.test(document.querySelector('.cam-result .ai-video').textContent), null, { timeout: 3000 }).catch(() => {});
+const max = await text();
+ok(/Gemini Omni Flash снимет ролик 8 секунд в 1080p: около \$0\.83\./.test(max) && /360p · \$0\.18/.test(max) && /720p · \$0\.56/.test(max) && /1080p · \$0\.83/.test(max) && /Google увеличивает готовый ролик до 1080p/.test(max)
+  && (await p.evaluate(() => `${localStorage.getItem('noir_video_res')} ${localStorage.getItem('noir_video_len')}`)) === '1080p 8',
+  'под готовым роликом настройки можно поменять: 1080p и 8 секунд → цена пересчитана ($0.83), честно сказано про увеличение до 1080p');
+await wait(400);
+await p.screenshot({ path: `${OUT}/06-max.png` });
+await p.click(`${box} .row-gap button:last-child`);
+await waitState('done');
+g = videos()[0] || { body: { input: [], response_format: {} } };
+let frame = jpegSize(Buffer.from((g.body.input.find((x) => x.type === 'image') || {}).data || '', 'base64'));
+let file = gem.log.find((x) => x.file) || {};
+v = await video();
+ok(videos().length === 1 && g.body.response_format.resolution === '1080p' && g.body.response_format.duration === '8s' && frame === '1080x1920', `ролик 1080p: 8 секунд, первый кадр ${frame} (а не 720×1280) — чтобы картинка не была мягкой`);
+ok(g.body.response_format.delivery === 'uri' && g.body.store === true && g.body.background === false && file.key === KEY && !/key=/i.test(file.query) && !gem.log.some((x) => x.get) && v && v.blob && /AI-видео · Gemini Omni Flash · 8 с/.test(await text()),
+  'большой ролик Google отдаёт ссылкой на файл (delivery=uri, store=true): файл скачан с ключом в заголовке и открыт');
+setGem('nofile');
+await p.click(`${box} .row-gap button:last-child`);
+await waitState('done');
+v = await video();
+ok(videos().length === 1 && gem.log.filter((x) => x.file).length === 1 && gem.log.filter((x) => x.get === 'v1_big').length === 1 && v && v.blob && v.w === 180 && !hf.joins.length,
+  'файл по ссылке не отдали (403) → тот же ролик взят из записи о генерации; второй раз генерация не запускалась и не оплачивалась');
+
+console.log('\n▸ Google отвечает не так, как в примерах');
+await p.click(`${box} .ai-video-res label:has(input[value="720p"])`);
+await p.click(`${box} .ai-video-len label:has(input[value="4"])`);
+setGem('pending');
+await p.click(`${box} .row-gap button:last-child`);
+await waitState('busy', 5000);
+await wait(1500);
+await p.screenshot({ path: `${OUT}/07-busy.png` });
+await waitState('done', 30000);
+v = await video();
+ok(videos().length === 1 && gem.log.filter((x) => x.get === 'v1_wait').length === 2 && v && v.blob && !hf.joins.length, 'Google ответил раньше, чем ролик готов (in_progress) → сайт дождался ту же запись, а не запускал новую генерацию');
+setGem('strict');
+await p.click(`${box} .row-gap button:last-child`);
+await waitState('done');
+const two = videos();
+v = await video();
+ok(two.length === 2 && two[0].body.store === false && !('store' in two[1].body) && !('background' in two[1].body) && !('stream' in two[1].body) && two[1].body.response_format.resolution === '720p' && v && v.blob && !hf.joins.length,
+  'Google отклонил дополнительные настройки (400, до генерации) → тот же запрос ушёл без них, ролик получен');
 
 console.log('\n▸ Gemini не сработал → бесплатная нейросеть');
 setHf(); setGem('billing');
 await p.click(`${box} .row-gap button:last-child`);
 await waitState('done');
 ok(videos().length === 1 && hf.joins.length === 1 && /AI-видео · Wan 2\.2/.test(await text()) && /Gemini не сработал \(нет денег на счёте или не включена оплата\) — ролик сняла бесплатная нейросеть/.test(await text()),
-  'на счёте Google нет денег (402) → ролик сняла бесплатная Wan 2.2, причина названа под роликом');
+  'на счёте Google нет денег (402) → один запрос в Google (повтор деньги не вернёт), ролик сняла бесплатная Wan 2.2, причина названа под роликом');
 setHf({ [WAN1]: 'quota' }); setGem('novideo');
 await p.click(`${box} .row-gap button:last-child`);
 await waitState('error');
@@ -287,8 +366,8 @@ setHf(); setGem('uri');
 await p.click(`${box} [data-video-make]`);
 await waitState('done');
 v = await video();
-const file = gem.log.find((x) => x.file) || {};
-ok(v && v.blob && v.w === 180 && file.key === KEY && !/key=/i.test(file.query), 'Google отдал не сам ролик, а ссылку на файл → файл скачан с ключом в заголовке и открыт');
+file = gem.log.find((x) => x.file) || {};
+ok(v && v.blob && v.w === 180 && file.key === KEY && !/key=/i.test(file.query), 'Google сам отдал не ролик, а ссылку на файл (хотя её не просили) → файл скачан с ключом в заголовке и открыт');
 
 console.log('\n▸ Ключ и ошибки');
 await setKey('');

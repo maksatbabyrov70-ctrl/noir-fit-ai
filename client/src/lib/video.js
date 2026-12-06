@@ -3,9 +3,10 @@
  * Это настоящая генерация видео (image-to-video): каждый кадр рисует нейросеть, а не наложение картинки на камеру.
  *
  *  • с ключом Google Gemini — модель Gemini Omni Flash (тот же Interactions API и тот же ключ, что у AI-фото):
- *    платно, без дневного лимита; Google считает цену за секунду ролика;
+ *    платно, без дневного лимита; Google считает цену за секунду ролика; на выбор 360p, 720p или 1080p
+ *    и длина 4 или 8 секунд;
  *  • без ключа — открытая модель Wan 2.2 на бесплатных Spaces Hugging Face (ZeroGPU): общий дневной лимит
- *    с AI-фото, 1–2 ролика в день, около минуты на ролик.
+ *    с AI-фото, 1–2 ролика в день, около минуты на ролик, кадр 480p.
  *
  * Ключ Gemini берётся только из localStorage этого браузера и уходит только в Google (заголовок x-goog-api-key).
  * Готовый ролик живёт в памяти вкладки (blob:), в хранилище браузера не пишется.
@@ -15,23 +16,39 @@ import { hfToken, parseQuota, spaceStatus } from './vton.js';
 import { geminiKey, geminiError, geminiCall } from './gemini.js';
 import { loadImage } from './tryon-engine.js';
 
-const INTERACTIONS = 'https://generativelanguage.googleapis.com/v1beta/interactions';
+const GOOGLE = 'https://generativelanguage.googleapis.com';
+const INTERACTIONS = `${GOOGLE}/v1beta/interactions`;
 const RES_KEY = 'noir_video_res';
+const LEN_KEY = 'noir_video_len';
 const err = (code, extra = {}) => Object.assign(new Error(code), { code, ...extra });
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
 /**
- * Платная модель Google для видео. Тарифы Google (aistudio.google.com/docs/pricing, декабрь 2026):
- * около $0.07 за секунду ролика 720p и около $0.023 за секунду 360p; бесплатного уровня нет.
+ * Платная модель Google для видео. Тарифы Google (aistudio.google.com/docs/pricing, сверено 6 декабря 2026):
+ * около $0.023 за секунду ролика 360p, $0.07 — 720p, $0.104 — 1080p (1080p Google получает увеличением
+ * готового ролика); бесплатного уровня нет. Длина ролика у модели — от 3 до 15 секунд.
+ * expect — сколько секунд обычно ждать ролик 4 с (оценка для полосы хода, не обещание).
  */
-export const OMNI = { id: 'gemini-omni-1.2-flash', name: 'Gemini Omni Flash', seconds: 4, perSec: { '720p': 0.07, '360p': 0.023 }, expect: { '720p': 75, '360p': 50 } };
-export const VIDEO_RES = ['720p', '360p'];
+export const OMNI = {
+  id: 'gemini-omni-1.2-flash', name: 'Gemini Omni Flash', seconds: 4,
+  perSec: { '360p': 0.023, '720p': 0.07, '1080p': 0.104 },
+  expect: { '360p': 50, '720p': 75, '1080p': 100 },
+};
+export const VIDEO_RES = ['360p', '720p', '1080p'];
+export const VIDEO_LEN = [4, 8];
 export const videoRes = {
   get() { try { const v = localStorage.getItem(RES_KEY); return VIDEO_RES.includes(v) ? v : '720p'; } catch { return '720p'; } },
   set(v) { try { if (VIDEO_RES.includes(v)) localStorage.setItem(RES_KEY, v); } catch { /* приватный режим */ } },
 };
-/** Цена одного ролика в долларах, строкой: '0.28' (720p) или '0.09' (360p) */
-export const omniCost = (res = videoRes.get()) => (OMNI.seconds * (OMNI.perSec[res] || OMNI.perSec['720p'])).toFixed(2);
+export const videoLen = {
+  get() { try { const v = Number(localStorage.getItem(LEN_KEY)); return VIDEO_LEN.includes(v) ? v : OMNI.seconds; } catch { return OMNI.seconds; } },
+  set(v) { try { if (VIDEO_LEN.includes(Number(v))) localStorage.setItem(LEN_KEY, String(v)); } catch { /* приватный режим */ } },
+};
+/** Цена одного ролика в долларах, строкой: 4 с — '0.09' (360p), '0.28' (720p), '0.42' (1080p); 8 с — вдвое больше */
+export const omniCost = (res = videoRes.get(), len = videoLen.get()) => (len * (OMNI.perSec[res] || OMNI.perSec['720p'])).toFixed(2);
+const omniExpect = (res, len) => Math.round((OMNI.expect[res] || OMNI.expect['720p']) * (1 + (len - OMNI.seconds) * 0.12));
+/** Длинная сторона первого кадра: под 1080p нужен кадр 1080×1920, иначе ролик выйдет мягким */
+const frameSide = (res) => (res === '1080p' ? 1920 : 1280);
 
 /**
  * Бесплатная модель: Wan 2.2 (image-to-video) на Spaces с ZeroGPU. 4 шага и 3 секунды — чтобы один ролик
@@ -44,7 +61,7 @@ export const WAN = {
 
 /** Кто снимет ролик: Gemini (если в браузере есть ключ) или бесплатная Wan 2.2 */
 export const videoPlan = () => (geminiKey.get()
-  ? { provider: 'gemini', model: OMNI.name, seconds: OMNI.seconds, res: videoRes.get(), cost: omniCost() }
+  ? { provider: 'gemini', model: OMNI.name, seconds: videoLen.get(), res: videoRes.get(), cost: omniCost() }
   : { provider: 'hf', model: WAN.name, seconds: WAN.seconds });
 
 const PROMPT_WAN = 'The person stays in place and slowly turns the body a little to the left and then to the right, showing the outfit. Natural subtle movement, the clothing fabric moves realistically. Same face, same clothes, same background, static camera, photorealistic.';
@@ -101,47 +118,111 @@ export function pickVideo(json) {
   return found;
 }
 
-/** Если Google отдал не сам ролик, а ссылку на файл: файл появляется не сразу — несколько попыток */
+/**
+ * Если Google отдал не сам ролик, а ссылку на файл: файл появляется не сразу — несколько попыток.
+ * Ключ прикладывается только к адресам самого Gemini API. Если в доступе отказано или браузеру дважды подряд
+ * не дали даже обратиться к файлу, ждать дальше бессмысленно — вызывающий код возьмёт ролик другим путём.
+ */
 async function fetchGoogleFile(uri, key, signal) {
-  let last = '';
-  for (let i = 0; i < 8; i++) {
+  let own = false;
+  try { own = new URL(uri).origin === GOOGLE; } catch { /* не адрес */ }
+  let last = '', blocked = 0;
+  for (let i = 0; i < 12; i++) {
     if (signal && signal.aborted) throw err('VTON_CANCELLED');
     try {
-      const r = await fetch(uri, { headers: { 'x-goog-api-key': key }, credentials: 'omit', cache: 'no-store', signal });
-      if (r.ok) { const b = await r.blob(); if (b.size > 2000) return b; last = 'пустой файл'; } else last = `HTTP ${r.status}`;
+      const r = await fetch(uri, { headers: own ? { 'x-goog-api-key': key } : {}, credentials: 'omit', cache: 'no-store', signal });
+      blocked = 0;
+      if (r.ok) { const b = await r.blob(); if (b.size > 2000) return b; last = 'пустой файл'; } else {
+        last = `HTTP ${r.status}`;
+        if (r.status === 401 || r.status === 403) break; // отказ в доступе сам не пройдёт
+      }
     } catch (e) {
       if (signal && signal.aborted) throw err('VTON_CANCELLED');
       last = String((e && e.message) || e);
+      if (++blocked >= 2) break;
     }
-    await sleep(2500);
+    await sleep(3000);
   }
   throw err('GEMINI_NOVIDEO', { detail: `файл видео не скачался: ${last}` });
 }
 
+/** Запись Google о генерации: в ней ролик лежит целиком (base64), даже если в ответе была только ссылка */
+async function getInteraction(id, key, signal) {
+  const r = await geminiCall(`${INTERACTIONS}/${encodeURIComponent(id)}`, { method: 'GET', headers: { 'x-goog-api-key': key } }, { signal, timeoutMs: 120000 });
+  if (!r.ok) throw geminiError(r);
+  return r.json;
+}
+
+const FINISHED = /^(completed|failed|cancell?ed|incomplete|error|expired)$/i;
+
+/** Google ответил раньше, чем ролик готов (фоновый режим): спрашиваем ту же запись, пока она не завершится */
+async function waitInteraction(json, key, signal, until) {
+  let cur = json;
+  while (cur && cur.id && cur.status && !FINISHED.test(String(cur.status)) && !pickVideo(cur)) {
+    if (Date.now() > until) throw err('VTON_TIMEOUT', { detail: `Google не закончил ролик (${cur.status})` });
+    await sleep(4000);
+    if (signal && signal.aborted) throw err('VTON_CANCELLED');
+    cur = await getInteraction(cur.id, key, signal);
+  }
+  return cur;
+}
+
+/**
+ * Один платный запрос — один ролик. Настройки — как советует Google: обычный ролик приходит сразу в ответе
+ * и у Google не хранится; ролик 1080p большой, поэтому его отдают ссылкой на файл (для неё запрос хранится
+ * у Google). Повторная генерация не запускается никогда: если Google отклонил сам запрос (HTTP 400, денег
+ * не списано) — он отправляется ещё раз без дополнительных настроек; если ролик снят, но файл по ссылке
+ * не скачался — тот же ролик берётся из записи о генерации.
+ */
 async function viaOmni({ key, frame, onStatus, signal, timeoutMs }) {
-  const res = videoRes.get();
+  const res = videoRes.get(), len = videoLen.get();
   const t0 = Date.now();
-  const base = { model: OMNI.name, provider: 'gemini', expected: OMNI.expect[res], startedAt: t0 };
+  const base = { model: OMNI.name, provider: 'gemini', expected: omniExpect(res, len), startedAt: t0 };
   onStatus({ ...base, stage: 'generating', genAt: t0 });
-  const body = {
+  const core = {
     model: OMNI.id,
     input: [
       { type: 'image', data: b64(frame.dataUrl), mime_type: 'image/jpeg' },
       { type: 'text', text: PROMPT_OMNI },
     ],
-    response_format: { type: 'video', duration: `${OMNI.seconds}s`, resolution: res, aspect_ratio: frame.aspect },
   };
-  const r = await geminiCall(INTERACTIONS, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(body) }, { signal, timeoutMs });
+  const fmt = { type: 'video', duration: `${len}s`, resolution: res, aspect_ratio: frame.aspect };
+  const byLink = res === '1080p';
+  const bodies = [
+    byLink
+      ? { ...core, response_format: { ...fmt, delivery: 'uri' }, store: true, background: false, stream: false }
+      : { ...core, response_format: fmt, store: false, background: false, stream: false },
+    { ...core, response_format: fmt }, // только то, что есть в каждом примере Google
+  ];
+  let r = null;
+  for (let i = 0; i < bodies.length; i++) {
+    r = await geminiCall(INTERACTIONS, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(bodies[i]) }, { signal, timeoutMs });
+    if (r.ok) break;
+    // ключ, оплата, страна, частота — второй запрос их не исправит
+    if (r.status !== 400 || geminiError(r).code !== 'GEMINI_FAILED') break;
+  }
   if (!r.ok) throw geminiError(r);
-  const v = pickVideo(r.json);
+  const json = await waitInteraction(r.json, key, signal, t0 + timeoutMs);
+  const v = pickVideo(json);
   if (!v) {
     // ролика нет: фильтр безопасности или сбой — показываем, что ответил Google
-    const said = ((r.json && r.json.steps) || []).flatMap((s) => (s && s.content) || []).filter((c) => c && c.type === 'text' && c.text).map((c) => c.text).join(' ');
-    throw err('GEMINI_NOVIDEO', { detail: `${(r.json && r.json.status) || 'no video'}${said ? `: ${said.slice(0, 300)}` : ''}` });
+    const said = ((json && json.steps) || []).flatMap((s) => (s && s.content) || []).filter((c) => c && c.type === 'text' && c.text).map((c) => c.text).join(' ');
+    throw err('GEMINI_NOVIDEO', { detail: `${(json && json.status) || 'no video'}${said ? `: ${said.slice(0, 300)}` : ''}` });
   }
   onStatus({ ...base, stage: 'download', progress: 1, genAt: t0 });
-  const blob = v.data ? b64ToBlob(v.data, v.mime_type || v.mimeType || 'video/mp4') : await fetchGoogleFile(v.uri, key, signal);
-  return { blob: asVideo(blob), model: OMNI.name, provider: 'gemini', duration: OMNI.seconds, res };
+  const type = v.mime_type || v.mimeType || 'video/mp4';
+  let blob;
+  if (v.data) blob = b64ToBlob(v.data, type);
+  else {
+    try { blob = await fetchGoogleFile(v.uri, key, signal); } catch (e) {
+      if (e.code === 'VTON_CANCELLED' || !json.id) throw e;
+      const again = await getInteraction(json.id, key, signal).catch((x) => { if (x && x.code === 'VTON_CANCELLED') throw x; return null; });
+      const v2 = pickVideo(again);
+      if (!v2 || !v2.data) throw e;
+      blob = b64ToBlob(v2.data, v2.mime_type || v2.mimeType || type);
+    }
+  }
+  return { blob: asVideo(blob), model: OMNI.name, provider: 'gemini', duration: len, res };
 }
 
 /* ---------- Wan 2.2 на Hugging Face ---------- */
@@ -284,11 +365,11 @@ export async function makeVideo({ image, onStatus = () => {}, signal = null }) {
   const t0 = Date.now();
   if (signal && signal.aborted) throw err('VTON_CANCELLED');
   onStatus({ stage: 'prep' });
-  const frame = await startFrame(image);
   const key = geminiKey.get();
+  const frame = await startFrame(image, { long: key ? frameSide(videoRes.get()) : 1280 });
   let out = null, notice = null;
   if (key) {
-    try { out = await viaOmni({ key, frame, onStatus, signal, timeoutMs: 300000 }); } catch (e) {
+    try { out = await viaOmni({ key, frame, onStatus, signal, timeoutMs: 360000 }); } catch (e) {
       if (e.code === 'VTON_CANCELLED') throw e;
       notice = { code: e.code, detail: e.detail || '' };
       onStatus({ stage: 'next', model: WAN.name, provider: 'hf' });

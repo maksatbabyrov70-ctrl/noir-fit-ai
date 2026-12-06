@@ -1897,7 +1897,12 @@ h1 { font-size: clamp(26px, 2.6vw, 36px); }
 .ai-video-error p { margin: 0; color: rgba(255, 255, 255, .8); line-height: 1.45; }
 .ai-video-error details { margin-top: 6px; color: rgba(255, 255, 255, .6); }
 .ai-video-error code { display: block; margin-top: 4px; font-size: 11px; word-break: break-word; white-space: pre-wrap; }
-.ai-video-res { display: flex; gap: 8px; flex-wrap: wrap; }
-.ai-video-res .chip { gap: 6px; align-items: center; background: transparent; color: #fff; border-color: rgba(255, 255, 255, .3); cursor: pointer; font-size: 13px; }
-.ai-video-res .chip.on { border-color: #fff; background: rgba(255, 255, 255, .12); }
-.ai-video-res input { accent-color: var(--cobalt); }
+/* выбор чёткости и длины: ряд равных кнопок, выбранная — белая; сам кружок radio скрыт, но с клавиатуры доступен */
+.ai-video-opts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.ai-video-len { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ai-video-cap { grid-column: 1 / -1; font-size: 12px; font-weight: 600; color: rgba(255, 255, 255, .7); }
+.ai-video-opts .chip { position: relative; display: flex; align-items: center; justify-content: center; min-height: 44px; padding: 8px 4px; background: transparent; color: #fff; border-color: rgba(255, 255, 255, .3); cursor: pointer; font-size: 13px; font-weight: 600; white-space: nowrap; text-align: center; }
+.ai-video-opts .chip:hover { border-color: #fff; }
+.ai-video-opts .chip.on { border-color: #fff; background: #fff; color: var(--ink); }
+.ai-video-opts .chip:has(input:focus-visible) { outline: 2px solid var(--cobalt); outline-offset: 2px; }
+.ai-video-opts input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
