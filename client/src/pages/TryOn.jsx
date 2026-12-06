@@ -5,7 +5,7 @@ import { get, post } from '../lib/api.js';
 import { Spinner, Empty, Price, ColorDot, FadeImg, GridSkeleton } from '../components/Ui.jsx';
 import { QrModal } from '../components/QrModal.jsx';
 import { ColorSizePicker } from './Product.jsx';
-import { TryOnEngine, preloadTryOn, garmentForAi, GROUP } from '../lib/tryon-engine.js';
+import { TryOnEngine, garmentForAi, GROUP } from '../lib/tryon-engine.js';
 import { media, isDemo, sized, cardCss } from '../lib/format.js';
 import { startTryOnHere } from '../lib/tryon-start.js';
 import { aiSupports } from '../lib/vton.js';
@@ -140,8 +140,6 @@ export function MobileSession({ params }) {
   const [color, setColor] = useState(null);
   const [variant, setVariant] = useState(null);
   useEffect(() => { if (st.product) { setColor(st.product.colors.find((c) => c.id === st.session.colorId) || st.product.colors[0]); refreshCart(); } }, [st.product]);
-  // человек пришёл по QR, чтобы примерить: пока он смотрит карточку, файлы нейросети позы скачиваются в кеш
-  useEffect(() => { if (!st.product) return undefined; const id = setTimeout(preloadTryOn, 1500); return () => clearTimeout(id); }, [!!st.product]);
   if (st.loading) return <div className="m-page"><Spinner /></div>;
   if (st.error) return <SessionError error={st.error} />;
   const p = other || st.product;
@@ -202,6 +200,29 @@ function SessionError({ error }) {
 }
 
 /* ---------- Телефон: камера (AI Live) + AI-генерация + каталог ---------- */
+/**
+ * Что сейчас делает нейросеть позы: версия, вычислитель, размер кадра, сколько расчётов и сколько раз человек найден.
+ * Открывается нажатием на строку состояния и сама появляется, если человека долго не видно: по ней понятно,
+ * нейросеть молчит или в кадре просто никого нет.
+ */
+function CamDiag({ engineRef }) {
+  const { t } = useApp();
+  const [d, setD] = useState(null);
+  useEffect(() => {
+    const tick = () => setD(engineRef.current && engineRef.current.diag ? engineRef.current.diag() : null);
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, [engineRef]);
+  if (!d) return null;
+  return (
+    <div className="cam-diag" data-diag={`${d.delegate}|${d.direct ? 'video' : 'copy'}|${d.calls}|${d.hits}|${d.errs}`}>
+      {t('m.diag', { mp: d.mp || '—', dev: d.delegate || '—', inp: d.input, calls: d.calls, hits: d.hits, errs: d.errs })}
+      {d.direct ? ` · ${t('m.diag.direct')}` : ''}{d.clock === 'stuck' ? ` · ${t('m.diag.clock')}` : ''}{d.level ? ` · ${t('m.lite')} ${d.level}` : ''}{d.err ? ` · ${d.err}` : ''}{d.crashes ? ` · ${t('m.diag.crash', { n: d.crashes })}: ${d.crash}` : ''}
+    </div>
+  );
+}
+
 export function MobileTryOn({ params }) {
   const { t, tr, addToCart, toast } = useApp();
   const { query } = useLocation();
@@ -220,6 +241,7 @@ export function MobileTryOn({ params }) {
   const [opts, setOpts] = useState({ skeleton: false, silhouette: false, fit: true });
   const [photoMode, setPhotoMode] = useState(query.mode === 'photo');
   const [custom, setCustom] = useState(null); // вещь с перетащенной картинки
+  const [diag, setDiag] = useState(false); // строка диагностики нейросети позы: по нажатию на строку состояния
   const liveAI = useLiveAI({ engineRef: engine, facing: 'user' });
   const aiLook = useAiLook({ engineRef: engine });
   const gen = useAiGenerate();
@@ -241,7 +263,11 @@ export function MobileTryOn({ params }) {
   // запуск камеры
   useEffect(() => {
     if (st.loading || st.error || photoMode) return undefined;
-    const eng = new TryOnEngine(videoRef.current, canvasRef.current, (s) => setStat((x) => ({ ...x, ...s })));
+    const eng = new TryOnEngine(videoRef.current, canvasRef.current, (s) => {
+      // камера уже показывает картинку — экран «оживает» сразу, а нейросеть позы догружается следом
+      if (s.camera && engine.current === eng) setCam((c) => (c.error ? c : { ok: true }));
+      setStat((x) => ({ ...x, ...s }));
+    });
     engine.current = eng;
     eng.showSkeleton = opts.skeleton; eng.showSilhouette = opts.silhouette; eng.fit = opts.fit;
     (async () => {
@@ -351,7 +377,8 @@ export function MobileTryOn({ params }) {
         <ModeSwitch mode="live" onChange={(m) => { if (m === 'photo') { liveAI.stop(false); aiLook.stop(); setPhotoMode(true); } }} />
         <button className="cam-btn" onClick={() => (liveAI.live ? liveAI.flip(garmentNow()) : engine.current?.switchCamera().catch((e) => setCam({ error: e.code })))} aria-label={t('m.switchCam')}><IconSwitch /></button>
       </div>
-      {!liveAI.live && !aiLook.look && <div className="cam-status">
+      {!liveAI.live && !aiLook.look && <div className="cam-status" role="button" tabIndex={0} aria-expanded={diag || !!stat.stuck} title={t('m.diag.show')}
+        onClick={() => setDiag((v) => !v)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setDiag((v) => !v); } }}>
         <span className={`status-dot ${stat.tracking ? 'on' : ''}`} />
         {!cam.ok ? t('m.cameraStarting') : !stat.model ? (stat.modelError ? t('m.noModel') : t('m.loadingModel')) : stat.tracking ? t('m.tracking') : t('m.searching')}
         {stat.tracking && stat.fitted ? <span className="muted"> · {t('m.fitted')}</span> : null}
@@ -359,6 +386,7 @@ export function MobileTryOn({ params }) {
         {stat.lite ? <span className="muted" data-lite={stat.lite}> · {t('m.lite')}</span> : null}
         <span className="cam-mode">{t('tryon.kindAr')}</span>
       </div>}
+      {!liveAI.live && !aiLook.look && cam.ok && (diag || stat.stuck) && <CamDiag engineRef={engine} />}
 
       {cam.error && (
         <div className="cam-error">

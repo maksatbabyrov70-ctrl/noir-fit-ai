@@ -120,11 +120,11 @@ await p.evaluate(() => window.scrollTo(0, 0));
 await p.waitForFunction(() => document.querySelector('.stage') && !document.querySelector('.stage.paused'), null, { timeout: 5000 }).catch(() => {});
 ok(!(await p.$('.stage.paused')) && (await endless('.stage')) >= 1, 'вернулись наверх → первый экран снова живой');
 
-console.log('\n▸ Телефон после QR: файлы нейросети позы качаются заранее');
-// настоящие нейросети здесь не запускаются: проверяется только, что сайт заранее просит нужные файлы (и не просит лишние)
-const preloadRun = async (init) => {
+console.log('\n▸ Телефон после QR: до камеры ничего лишнего не качается');
+// Нейросети (около 20 МБ) грузятся только на экране камеры. Заранее сайт их не качает: на мобильном интернете
+// это тормозило страницу и удваивало трафик, а браузер после первого раза и так берёт их из своего кеша.
+{
   const cx = await browser.newContext(phone);
-  if (init) await cx.addInitScript(init);
   const got = [];
   await cx.route(/^https?:\/\//, (r) => {
     const u = new URL(r.request().url());
@@ -135,18 +135,10 @@ const preloadRun = async (init) => {
   const pg = await cx.newPage();
   await pg.goto(`${PAGE}#tryon-${tok}`);
   await pg.waitForSelector('.m-gallery img', { timeout: 15000 });
-  await pg.waitForTimeout(700);
-  const early = got.length;
-  await pg.waitForTimeout(2600);
+  await pg.waitForTimeout(3300);
   await cx.close();
-  return { early, got };
-};
-const pre = await preloadRun(null);
-ok(pre.early === 0 && pre.got.length === 4 && ['vision_bundle.mjs', 'vision_wasm_internal.js', 'vision_wasm_internal.wasm', 'pose_landmarker_lite.task'].every((f) => pre.got.includes(f)),
-  `пока человек смотрит карточку вещи, в кеш скачиваются движок и нейросеть позы (${pre.got.join(', ')}); страницу это не задерживает`);
-ok(!pre.got.some((f) => /selfie_multiclass/.test(f)), 'тяжёлая нейросеть одежды (около 16 МБ) заранее не качается — только в камере');
-const saver = await preloadRun(() => { Object.defineProperty(navigator, 'connection', { value: { saveData: true, effectiveType: '4g' }, configurable: true }); });
-ok(saver.got.length === 0, 'включена экономия трафика → заранее ничего не качается');
+  ok(got.length === 0, `карточка вещи после QR: файлы нейросетей не запрашиваются (${got.length} запросов) — они грузятся только в камере`);
+}
 
 console.log('\n▸ Камера: один кадр — один расчёт');
 // экран обновляется 60–120 раз в секунду, камера даёт до 30 кадров: один и тот же кадр заново не считается

@@ -56,7 +56,10 @@ export default function TryOnWidget({ product: pageProduct, color: pageColor, on
 
   // камера и движок
   useEffect(() => {
-    const eng = new TryOnEngine(videoRef.current, canvasRef.current, (s) => setStat((x) => ({ ...x, ...s })));
+    const eng = new TryOnEngine(videoRef.current, canvasRef.current, (s) => {
+      if (s.camera && engine.current === eng) setCam((c) => (c.error ? c : { ok: true })); // картинка уже идёт — нейросеть позы догрузится
+      setStat((x) => ({ ...x, ...s }));
+    });
     engine.current = eng;
     eng.start('user').then(() => setCam({ ok: true })).catch((e) => setCam({ error: e.code || 'CAMERA_FAILED' }));
     post('/api/tryon/sessions', { productId: product.id, colorId: color.id }).then((s) => { sessionRef.current = s; }).catch(() => {});

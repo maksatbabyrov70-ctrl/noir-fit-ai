@@ -471,6 +471,9 @@ button.color-dot:hover { transform: scale(1.12); }
 .cam-status { position: absolute; top: calc(max(14px, env(safe-area-inset-top)) + 58px); left: 50%; transform: translateX(-50%); z-index: 3; display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 20px; background: rgba(0, 0, 0, .5); font-size: 12px; white-space: nowrap; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
 .cam-status .muted { color: rgba(255, 255, 255, .6); }
 .cam-mode { margin-left: 4px; padding: 2px 6px; border: 1px solid rgba(255, 255, 255, .4); font-size: 12px; letter-spacing: 0;  }
+.cam-status[role="button"] { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+/* строка диагностики нейросети позы: слева под кнопками, не закрывает человека и переключатели справа */
+.cam-diag { position: absolute; z-index: 3; left: 12px; top: calc(var(--st, 14px) + 150px); max-width: min(230px, calc(100vw - 190px)); padding: 8px 10px; border-radius: 10px; background: rgba(0, 0, 0, .66); color: #fff; font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; pointer-events: none; }
 .cam-hint { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); z-index: 3; display: flex; gap: 10px; align-items: center; padding: 12px 16px; background: rgba(0, 0, 0, .6); font-size: 14px; max-width: 86vw; text-align: center; border-radius: 4px; }
 .cam-error { position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 30px; gap: 10px; background: #0a0a0a; }
 .cam-error p { color: rgba(255, 255, 255, .7); max-width: 360px; }
@@ -880,7 +883,10 @@ h4 { font-size: 13px; text-transform: none; letter-spacing: 0; font-weight: 600;
 .cam-pills .live-btn { padding: 8px 14px; border-radius: 999px; background: var(--tape); color: var(--tape-ink); font-size: 13px; font-weight: 600; box-shadow: 0 8px 20px -10px rgba(0, 0, 0, .6); }
 .cam-page .cam-toggles { top: calc(var(--st) + 158px); gap: 6px; }
 .cam-page .cam-toggles button { padding: 7px 10px; }
-.cam-sheet .cam-hint { top: auto; bottom: calc(100% + 10px); left: 14px; transform: none; width: max-content; max-width: calc(100vw - 180px); padding: 10px 12px; font-size: 13px; text-align: left; }
+/* Подсказка — первая строка нижней панели. Раньше она висела над панелью и на телефоне обрезалась её прокруткой:
+   человек не видел, как встать, и примерка «не находила» его без объяснений. */
+.cam-sheet .cam-hint { position: static; transform: none; justify-self: start; width: auto; max-width: 100%; padding: 10px 12px; font-size: 13px; line-height: 1.35; text-align: left; background: rgba(0, 0, 0, .72); border-radius: 10px; }
+.cam-sheet .cam-hint svg { flex: 0 0 auto; }
 .cam-page .live-bar { top: calc(var(--st) + 58px); }
 .cam-page .cam-status { max-width: calc(100vw - 24px); overflow: hidden; }
 @media (max-width: 420px) { .cam-page .cam-status .cam-mode { display: none; } }

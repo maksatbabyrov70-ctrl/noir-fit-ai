@@ -118,7 +118,7 @@ export default {
 
   'm.connected': 'Connected', 'm.tryCamera': 'Try on with camera', 'm.buyNow': 'Buy now', 'm.more': 'Also try',
   'm.guestNote': 'Try-on results are saved in this session. To keep them in your account —', 'm.errorText': 'Scan the QR code on the website again.',
-  'm.switchCam': 'Switch camera', 'm.cameraStarting': 'Starting camera…', 'm.loadingModel': 'Loading the neural network — the first time takes longer…',
+  'm.switchCam': 'Switch camera', 'm.cameraStarting': 'Starting camera…', 'm.loadingModel': "Loading the pose network…",
   'm.noModel': 'Camera works, recognition unavailable', 'm.tracking': 'Body detected', 'm.searching': 'Looking for a person…',
   'm.toProduct': 'To product', 'm.skeleton': 'Body points', 'm.silhouette': 'Body outline', 'm.options': 'Colour and size',
   'm.save': 'Save', 'm.aiTry': "AI photo", 'm.aiWorking': 'Generating…', 'm.buy': 'Buy',
@@ -135,7 +135,7 @@ export default {
   'cam.CAMERA_FAILED': 'Could not start the camera', 'cam.CAMERA_FAILED.help': 'Reload the page and try again.',
   'cam.MODEL_NETWORK': 'Recognition model failed to load — check your connection', 'cam.MODEL_FAILED': 'Body recognition is not supported in this browser',
 
-  'hint.NO_BODY': 'Step into the frame, 2–3 metres from the camera', 'hint.SHOULDERS': 'Shoulders not visible — step back a little',
+  'hint.NO_BODY': "We can't see a person. Your face, shoulders and waist must be in the frame — step back 1–2 steps or hold the phone further away", 'hint.SHOULDERS': 'Shoulders not visible — step back a little',
   'hint.STEP_BACK': 'Step back so your hips are visible', 'hint.FULL_BODY': 'Trousers need your full body in frame',
   'hint.FEET': 'Show your feet in the frame', 'hint.FACE': 'Face the camera',
 
@@ -517,4 +517,10 @@ export default {
   'video.note.1080p': "1080p: Google upscales the finished clip to 1080p. It returns such a file as a link and keeps the request on its side to do that.",
   'video.keep': "Keep the screen on and stay on this page while the clip is being made.",
   'video.size': "Frame {w}×{h}.",
+  'hint.NO_BODY_LONG': "Still no person in view. Face the camera in good light so your face, shoulders and waist are visible. If that doesn't help, reload the page",
+  'm.diag': "Pose network: MediaPipe {mp} · {dev} · frame {inp} · runs {calls} · poses {hits} · errors {errs}",
+  'm.diag.direct': "full-size frame",
+  'm.diag.clock': "video clock is stuck",
+  'm.diag.show': "show diagnostics",
+  'm.diag.crash': "frame failures {n}",
 };

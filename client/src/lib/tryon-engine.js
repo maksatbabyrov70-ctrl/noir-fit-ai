@@ -18,6 +18,19 @@ const phoneLike = () => { try { return matchMedia('(pointer: coarse)').matches |
 const SEG_MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite';
 const SEG = { skin: 2, clothes: 4 };
 
+// На каком вычислителе (видеокарта или процессор) нейросеть позы на этом устройстве реально видит человека.
+// Запоминаем только доказанное: основной вариант промолчал на том же кадре, где запасной нашёл позу (см. poseWatch).
+const POSE_KEY = 'noir_pose_delegate';
+const poseStored = () => { try { const v = localStorage.getItem(POSE_KEY); return v === 'CPU' || v === 'GPU' ? v : null; } catch { return null; } };
+const poseStore = (v) => { try { localStorage.setItem(POSE_KEY, v); } catch { /* приватный режим */ } };
+/** Первая найденная поза из ответа нейросети (в разных версиях MediaPipe поле называлось по-разному) */
+const firstPose = (res) => { const a = res && (res.landmarks || res.poseLandmarks); return (a && a[0]) || null; };
+const closeMasks = (res) => { try { ((res && res.segmentationMasks) || []).forEach((m) => m && m.close && m.close()); } catch { /* старый API */ } };
+/** Метка времени кадра: у каждой нейросети она обязана расти от вызова к вызову */
+const stamp = (lmk) => { const t = Math.max((lmk.noirTs || 0) + 1, performance.now()); try { lmk.noirTs = t; } catch { /* объект закрыт для записи */ } return t; };
+// сколько ждать позу от одного варианта, прежде чем пробовать следующий
+const POSE_PATIENCE = 5000;
+
 // Индексы точек MediaPipe Pose
 const L = { nose: 0, lEar: 7, rEar: 8, lSh: 11, rSh: 12, lHip: 23, rHip: 24, lKnee: 25, rKnee: 26, lAnk: 27, rAnk: 28, lHeel: 29, rHeel: 30, lToe: 31, rToe: 32 };
 
@@ -309,11 +322,38 @@ function segmentStill(seg, canvas) {
 const FRAME_MS = 29;
 
 const mpPromises = {};
-/** mode: 'VIDEO' — живая камера (следит за человеком между кадрами), 'IMAGE' — отдельное фото */
-async function loadMediaPipe(mode = 'VIDEO') {
-  if (mpPromises[mode]) return mpPromises[mode];
-  mpPromises[mode] = (async () => {
+const mpReady = {}; // уже созданные нейросети позы: 'VIDEO:GPU' → объект
+/**
+ * mode: 'VIDEO' — живая камера (следит за человеком между кадрами), 'IMAGE' — отдельное фото.
+ * want: 'GPU' | 'CPU' — нужен именно этот вычислитель; без него берётся первый, который создаётся
+ * (сначала тот, что на этом устройстве уже доказал, что видит человека, иначе видеокарта).
+ */
+async function loadMediaPipe(mode = 'VIDEO', want = null) {
+  if (!want) {
+    // устройство уже показало, какой вычислитель у него рабочий, — начинаем с него
+    const pref = poseStored();
+    if (pref) { try { return await loadMediaPipe(mode, pref); } catch { /* не создаётся — обычный порядок ниже */ } }
+  }
+  const key = `${mode}:${want || 'auto'}`;
+  if (mpPromises[key]) return mpPromises[key];
+  const order = want ? [want] : poseStored() === 'CPU' ? ['CPU', 'GPU'] : ['GPU', 'CPU'];
+  // уже созданную нейросеть второй раз не создаём
+  if (!want) { const have = order.find((d) => mpReady[`${mode}:${d}`]); if (have) return mpReady[`${mode}:${have}`]; }
+  const done = (lmk, delegate, version) => {
+    try { lmk.noir = { delegate, version, mode }; } catch { /* объект закрыт для записи */ }
+    mpReady[`${mode}:${delegate}`] = lmk;
+    if (!mpPromises[`${mode}:${delegate}`]) mpPromises[`${mode}:${delegate}`] = Promise.resolve(lmk);
+    return lmk;
+  };
+  mpPromises[key] = (async () => {
     let lastErr;
+    // проверки подставляют свои «нейросети»: (mode, delegate) → объект или null
+    const fake = typeof window !== 'undefined' && window.__NOIR_TEST_MP;
+    if (fake) {
+      for (const delegate of order) { const l = await fake(mode, delegate); if (l) return done(l, delegate, 'test'); }
+      mpPromises[key] = null;
+      throw new CameraError('MODEL_FAILED');
+    }
     for (const v of MP_VERSIONS) {
       const base = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${v}`;
       try {
@@ -322,52 +362,48 @@ async function loadMediaPipe(mode = 'VIDEO') {
         const fileset = await mod.FilesetResolver.forVisionTasks(`${base}/wasm`);
         const models = mode === 'IMAGE' || !phoneLike() ? [MODEL_FULL_URL, MODEL_URL] : [MODEL_URL];
         for (const modelAssetPath of models) {
-          for (const delegate of ['GPU', 'CPU']) {
+          for (const delegate of order) {
             try {
-              return await mod.PoseLandmarker.createFromOptions(fileset, {
+              return done(await mod.PoseLandmarker.createFromOptions(fileset, {
                 baseOptions: { modelAssetPath, delegate },
                 runningMode: mode, numPoses: 1, outputSegmentationMasks: true,
                 minPoseDetectionConfidence: 0.5, minTrackingConfidence: 0.5,
-              });
+              }), delegate, v);
             } catch (e) { lastErr = e; }
           }
         }
       } catch (e) { lastErr = e; }
     }
-    mpPromises[mode] = null;
+    mpPromises[key] = null;
     throw new CameraError(lastErr && /fetch|network|import/i.test(String(lastErr)) ? 'MODEL_NETWORK' : 'MODEL_FAILED');
   })();
-  return mpPromises[mode];
+  return mpPromises[key];
 }
 
-let preloadStarted = false;
+/** Закрыть нейросеть позы, которая больше не нужна: память телефона не резиновая */
+function dropPose(mode, delegate) {
+  const k = `${mode}:${delegate}`, lmk = mpReady[k];
+  delete mpReady[k]; mpPromises[k] = null; mpPromises[`${mode}:auto`] = null;
+  try { if (lmk && lmk.close) lmk.close(); } catch { /* уже закрыта */ }
+}
+
 /**
- * Телефон открыл примерочную по QR: пока человек смотрит карточку вещи, заранее скачиваем в кеш браузера
- * движок MediaPipe и нейросеть позы. К нажатию «Примерить в камере» файлы уже на телефоне, и камера «оживает» быстрее.
- * Это только загрузка файлов (без запуска нейросети — страница не подтормаживает). При включённой экономии трафика
- * и на очень медленной сети ничего не делаем. Вторая нейросеть (одежда, около 16 МБ) грузится уже в камере.
+ * Поза на отдельном фото. Если нейросеть промолчала, тот же кадр получает она же на другом вычислителе:
+ * на части телефонов видеокарта даёт пустой ответ без ошибки. Кто увидел человека — того и запоминаем.
  */
-export function preloadTryOn() {
-  try {
-    if (preloadStarted || typeof window === 'undefined' || window.__NOIR_TEST_LANDMARKER || !window.isSecureContext) return false;
-    const net = navigator.connection || {};
-    if (net.saveData || /(^|-)2g$/.test(net.effectiveType || '')) return false;
-    preloadStarted = true;
-    const grab = (u) => fetch(u, { mode: 'cors', credentials: 'omit' }).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.arrayBuffer(); });
-    grab(phoneLike() ? MODEL_URL : MODEL_FULL_URL).catch(() => {});
-    // та же очередь версий движка, что и при настоящем запуске: берём первую, которая отвечает
-    (async () => {
-      for (const v of MP_VERSIONS) {
-        const base = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${v}`;
-        try {
-          await grab(`${base}/vision_bundle.mjs`);
-          await Promise.all([grab(`${base}/wasm/vision_wasm_internal.js`), grab(`${base}/wasm/vision_wasm_internal.wasm`)]);
-          return;
-        } catch { /* следующая версия */ }
-      }
-    })();
-    return true;
-  } catch { return false; }
+async function stillPose(base) {
+  const test = typeof window !== 'undefined' && window.__NOIR_TEST_LANDMARKER;
+  const run = (lmk) => { try { return !test && typeof lmk.detect === 'function' ? lmk.detect(base) : lmk.detectForVideo(base, stamp(lmk)); } catch { return null; } };
+  const lmk = test || await loadMediaPipe('IMAGE');
+  const res = run(lmk);
+  if (test || firstPose(res)) return res;
+  const used = (lmk.noir && lmk.noir.delegate) || 'GPU', other = used === 'GPU' ? 'CPU' : 'GPU';
+  let res2 = null;
+  try { res2 = run(await loadMediaPipe('IMAGE', other)); } catch { res2 = null; }
+  if (!firstPose(res2)) { closeMasks(res2); return res; }
+  closeMasks(res);
+  poseStore(other);
+  return res2;
 }
 
 const segPromises = {};
@@ -428,23 +464,35 @@ export class TryOnEngine {
   async start(facing = this.facing) {
     TryOnEngine.check();
     this.facing = facing;
+    // Запуск идёт в несколько шагов с ожиданием. Если за это время движок остановили или запустили заново
+    // (сменили режим, камеру), незавершённый запуск обязан тихо выйти: иначе он включит вторую камеру и второй расчёт.
+    const run = (this.run = (this.run || 0) + 1);
     this.stopStream();
+    let stream;
     try {
-      this.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } } });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } } });
     } catch (e) {
       const map = { NotAllowedError: 'DENIED', SecurityError: 'DENIED', NotFoundError: 'NOT_FOUND', OverconstrainedError: 'NOT_FOUND', NotReadableError: 'BUSY' };
       throw new CameraError(map[e.name] || 'CAMERA_FAILED');
     }
+    if (run !== this.run) { stream.getTracks().forEach((t) => t.stop()); return; }
+    this.stream = stream;
     this.video.srcObject = this.stream;
     this.video.muted = true; this.video.playsInline = true;
     await this.video.play().catch(() => {});
+    if (run !== this.run) return;
     if (!this.running) { this.running = true; this.loop(); }
+    this.watchVisible();
     this.onStatus({ camera: true, facing });
     try {
-      this.landmarker = window.__NOIR_TEST_LANDMARKER || await loadMediaPipe();
+      // при смене камеры остаётся та нейросеть позы, которая уже выбрана (в том числе запасная)
+      const lmk = window.__NOIR_TEST_LANDMARKER || this.landmarker || await loadMediaPipe();
+      if (!this.landmarker || window.__NOIR_TEST_LANDMARKER) this.landmarker = lmk;
+      if (run !== this.run) return;
+      if (this.pw) { this.pw.since = performance.now(); this.pw.errRow = 0; }
       // вторая нейросеть (одежда/кожа) грузится в фоне; пока её нет — обычная посадка
-      if (!this.segmenter) this.useSegmenter('GPU');
-      this.onStatus({ model: true });
+      if (!this.segmenter && !this.segOff) this.useSegmenter('GPU');
+      this.onStatus({ model: true, pose: this.poseLabel() });
     } catch (e) {
       this.onStatus({ model: false, modelError: e.code || 'MODEL_FAILED' });
     }
@@ -453,7 +501,26 @@ export class TryOnEngine {
   async switchCamera() { await this.start(this.facing === 'user' ? 'environment' : 'user'); }
 
   stopStream() { if (this.stream) { this.stream.getTracks().forEach((t) => t.stop()); this.stream = null; } }
-  stop() { this.running = false; cancelAnimationFrame(this.raf); this.stopStream(); }
+  stop() {
+    this.run = (this.run || 0) + 1;
+    this.running = false; cancelAnimationFrame(this.raf); this.stopStream();
+    if (this.onVisible) { document.removeEventListener('visibilitychange', this.onVisible); this.onVisible = null; }
+  }
+
+  /** Страницу сворачивали: телефон мог забрать камеру. При возврате запускаем её заново, чтобы не осталась застывшая картинка */
+  watchVisible() {
+    if (this.onVisible || typeof document === 'undefined') return;
+    this.onVisible = () => {
+      if (document.hidden || !this.running) return;
+      const tr = this.stream && this.stream.getVideoTracks()[0];
+      const again = () => this.start(this.facing).catch(() => {});
+      if (!tr || tr.readyState === 'ended') { again(); return; }
+      if (this.video.paused) this.video.play().catch(() => {});
+      // камера «приглушена» системой и сама не вернулась за полторы секунды — тоже запускаем заново
+      if (tr.muted) setTimeout(() => { if (this.running && !document.hidden && this.stream && this.stream.getVideoTracks()[0] === tr && tr.muted) again(); }, 1500);
+    };
+    document.addEventListener('visibilitychange', this.onVisible);
+  }
 
   /**
    * Загружает изделие и заранее растеризует его (быстрее, чем рисовать SVG каждый кадр).
@@ -489,7 +556,7 @@ export class TryOnEngine {
   /** Геометрия «cover» видео внутри холста */
   layout() {
     const c = this.canvas, v = this.video;
-    const dpr = Math.min(this.maxDpr || 1.25, this.qDpr || 9, window.devicePixelRatio || 1);
+    const dpr = Math.min(this.maxDpr || 1.25, window.devicePixelRatio || 1);
     const w = Math.round(c.clientWidth * dpr), h = Math.round(c.clientHeight * dpr);
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
     const vw = v.videoWidth || 1, vh = v.videoHeight || 1;
@@ -518,6 +585,27 @@ export class TryOnEngine {
   loop() {
     if (!this.running) return;
     this.raf = requestAnimationFrame(() => this.loop());
+    try { this.frame(); } catch (e) { this.frameFail(e); }
+  }
+
+  /**
+   * Кадр не дорисовался из-за ошибки в коде примерки. Молчать нельзя: без этого на экране остаётся живая картинка
+   * с камеры без вещи и «застывшая» строка состояния. Ошибка считается и показывается в диагностике, строка состояния
+   * продолжает обновляться, а если сбои идут подряд — отключаются необязательные части: сначала нейросеть одежды,
+   * затем посадка по фигуре (остаётся простое наложение вещи).
+   */
+  frameFail(e) {
+    const d = this.pd || (this.pd = { calls: 0, hits: 0, errs: 0, err: '' });
+    d.crashes = (d.crashes || 0) + 1; d.crashRow = (d.crashRow || 0) + 1;
+    d.crash = String((e && e.message) || e).slice(0, 140);
+    if (d.crashRow === 6 && this.segmenter) { this.segmenter = null; this.segOff = true; this.segAt = 0; }
+    else if (d.crashRow === 18) { this.fit = false; this.maskAt = 0; }
+    try { this.second(performance.now(), null); } catch { /* статус подождёт */ }
+    // в автопроверках с подставной нейросетью сбой кадра обязан «уронить» проверку, а не спрятаться
+    if (typeof window !== 'undefined' && window.__NOIR_TEST_LANDMARKER) setTimeout(() => { throw e; }, 0);
+  }
+
+  frame() {
     const v = this.video;
     if (v.readyState < 2) return;
     const g = this.layout();
@@ -556,16 +644,20 @@ export class TryOnEngine {
     }
     if (this.landmarker && newFrame && poseTick) {
       this.lastTs = v.currentTime;
-      let res;
-      try { res = this.landmarker.detectForVideo(this.poseFrame(v), performance.now()); } catch { res = null; }
-      const lm = res && res.landmarks && res.landmarks[0];
+      const res = this.poseDetect(v);
+      const lm = firstPose(res);
       if (res && res.segmentationMasks && res.segmentationMasks[0]) {
         const mask = res.segmentationMasks[0];
         if (lm) this.updateMask(mask);
         try { mask.close(); } catch { /* old API */ }
       }
+      this.poseWatch(t0, !!lm, v);
       if (lm) {
-        this.smooth = this.smooth ? lm.map((p, i) => ({ x: this.smooth[i].x * 0.4 + p.x * 0.6, y: this.smooth[i].y * 0.4 + p.y * 0.6, visibility: p.visibility })) : lm;
+        // Сглаживание по времени: вещь идёт за телом без «резинки». Чем больше прошло с прошлой позы, тем меньше
+        // от неё остаётся (за 17 мс — 40%, за 33 мс — 16%), так что на 30 и на 60 расчётах в секунду движение одинаковое.
+        const gap = this.lastPose ? performance.now() - this.lastPose : 33;
+        const keep = this.smooth && this.smooth.length === lm.length ? Math.min(0.4, Math.max(0.12, 0.4 ** (gap / 16.7))) : 0;
+        this.smooth = keep ? lm.map((p, i) => ({ x: this.smooth[i].x * keep + p.x * (1 - keep), y: this.smooth[i].y * keep + p.y * (1 - keep), visibility: p.visibility })) : lm;
         this.lastPose = performance.now();
         if (pe < 2) {
           this.segFrame = (this.segFrame || 0) + 1;
@@ -581,6 +673,7 @@ export class TryOnEngine {
       status = { tracking: true, hint, fitted: this.lastFitted };
     } else if (this.landmarker) status = { tracking: false, hint: 'NO_BODY' };
 
+    if (this.pd) this.pd.crashRow = 0; // кадр дорисован целиком
     this.frames++;
     const now = performance.now();
     this.work = (this.work || 0) + (now - t0);
@@ -598,35 +691,39 @@ export class TryOnEngine {
     this.frames = 0; this.ticks = 0; this.work = 0; this.fpsAt = now;
     const st = this.lastStatus || { tracking: false };
     this.govern(now, st.tracking);
+    // человека нет давно и все варианты нейросети позы уже перебраны — подсказка другая
+    if (!st.tracking && st.hint === 'NO_BODY' && this.poseStuck) st.hint = 'NO_BODY_LONG';
     this.onStatus({ ...st, fps: this.fps, lite: this.q ? this.q.level : 0 });
   }
 
   /**
    * Регулятор нагрузки. Раз в секунду смотрит, успевает ли телефон: сколько тактов экрана прошло (tps)
    * и какую долю времени заняла примерка (busy).
-   * Не успевает (меньше 18 тактов) две секунды подряд — ступень вниз: перекраска считается в меньшем разрешении,
+   * Не успевает (меньше 18 тактов) несколько секунд подряд — ступень вниз: перекраска считается в меньшем разрешении,
    * нейросети позы и одежды работают реже, размытие отключается. Успевает, но занят почти всё время (больше 90%) —
    * только первая, самая мягкая ступень: телефон меньше греется, а кнопки отзываются сразу.
    * Запас по скорости держится долго — ступень вверх.
-   * Картинка с камеры остаётся чёткой: уменьшается только расчёт вещи, а её края и так мягкие.
+   * Картинка с камеры всегда остаётся в полной чёткости: уменьшается только расчёт вещи, а её края и так мягкие.
+   * Первые секунды после появления человека не в счёт: нейросети в это время «разогреваются», и это не слабость телефона.
    */
   govern(now, tracking) {
     if (this.fullRes || this.autoQuality === false) return;
     if (typeof window !== 'undefined' && window.__NOIR_TEST_LANDMARKER && !window.__NOIR_TEST_GOVERNOR) return; // в проверках картинка должна быть одной и той же
     const q = this.q || (this.q = { level: 0, low: 0, high: 0, at: now, ups: 0 });
-    if ((typeof document !== 'undefined' && document.hidden) || !tracking) { q.low = 0; q.high = 0; return; }
+    if ((typeof document !== 'undefined' && document.hidden) || !tracking) { q.low = 0; q.high = 0; q.seen = 0; return; }
+    q.seen = q.seen || now;
+    if (now - q.seen < 3000) return;
     const tps = this.tps == null ? this.fps : this.tps, busy = this.busy || 0;
     const slow = tps < 18 || (q.level === 0 && busy > 0.9);
     const spare = tps >= 28 && busy < 0.45;
     if (slow) { q.low += 1; q.high = 0; } else if (spare) { q.high += 1; q.low = 0; } else { q.low = 0; q.high = 0; }
-    if (q.low >= 2 && q.level < 3) { q.level += 1; q.low = 0; q.at = now; this.applyQuality(); }
+    if (q.low >= (q.level >= 1 ? 3 : 2) && q.level < 3) { q.level += 1; q.low = 0; q.at = now; this.applyQuality(); }
     else if (q.high >= 8 && q.level > 0 && q.ups < 2 && now - q.at > 12000) { q.level -= 1; q.high = 0; q.ups += 1; q.at = now; this.applyQuality(); }
   }
 
   applyQuality() {
     const lv = this.q ? this.q.level : 0;
     this.qScale = [1, 0.78, 0.6, 0.48][lv];
-    this.qDpr = [9, 9, 1, 0.85][lv];
     this.poseEvery = lv >= 2 ? 2 : 1;
     this.segMin = [2, 3, 4, 6][lv];
     this.lite = lv >= 1;
@@ -710,13 +807,10 @@ export class TryOnEngine {
     bx.setTransform(1, 0, 0, 1, 0, 0);
     try { bx.getImageData(0, 0, 1, 1); } catch { throw lookFail('LOOK_BLOCKED'); }
     // поза на AI-снимке
-    const test = typeof window !== 'undefined' && window.__NOIR_TEST_LANDMARKER;
-    let lmk;
-    try { lmk = test || await loadMediaPipe('IMAGE'); } catch (e) { throw lookFail(e.code || 'MODEL_FAILED'); }
     let res = null;
-    try { res = !test && typeof lmk.detect === 'function' ? lmk.detect(base) : lmk.detectForVideo(base, performance.now()); } catch { res = null; }
-    try { ((res && res.segmentationMasks) || []).forEach((m) => m && m.close && m.close()); } catch { /* старый API */ }
-    const lm = res && res.landmarks && res.landmarks[0];
+    try { res = await stillPose(base); } catch (e) { throw lookFail(e.code || 'MODEL_FAILED'); }
+    closeMasks(res);
+    const lm = firstPose(res);
     const grp = this.group;
     const bottomK = grp === 'dress' ? 1.6 : 0.45;
     const src0 = lm && lookPoints(lm.map((p) => ({ x: p.x * w, y: p.y * h, v: p.visibility ?? 1 })), bottomK);
@@ -1019,6 +1113,7 @@ export class TryOnEngine {
   /** Включить нейросеть одежды: сначала GPU, при неудаче — CPU */
   useSegmenter(delegate) {
     loadSegmenter('VIDEO', delegate).then((sg) => {
+      if (this.segOff) return; // нейросеть одежды отключена после сбоев
       this.segmenter = sg; this.segDelegate = sg === (typeof window !== 'undefined' && window.__NOIR_TEST_SEGMENTER) ? 'TEST' : delegate;
       this.segMap = null; this.segTries = 0;
     }).catch(() => { if (delegate === 'GPU') this.useSegmenter('CPU'); else this.segmenter = null; });
@@ -1042,13 +1137,118 @@ export class TryOnEngine {
   /** Кадр для нейросети фигуры: уменьшенная копия (точки те же, маска фигуры в разы меньше) */
   poseFrame(v) {
     const vw = v.videoWidth || v.width, vh = v.videoHeight || v.height;
-    if (!vw || Math.max(vw, vh) <= 480) return v;
+    if (this.poseDirect || !vw || Math.max(vw, vh) <= 480) return v;
     const c = this.poseIn || (this.poseIn = document.createElement('canvas'));
     const k = 480 / Math.max(vw, vh);
     const w = Math.round(vw * k), h = Math.round(vh * k);
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
-    c.getContext('2d').drawImage(v, 0, 0, w, h);
+    // телефону может не хватить памяти на ещё один холст — тогда нейросеть получает само видео
+    const x = c.getContext('2d');
+    if (!x) { this.poseIn = null; this.poseDirect = true; return v; }
+    x.drawImage(v, 0, 0, w, h);
     return c;
+  }
+
+  /** Один расчёт позы. Ошибки не теряются: их считает и показывает «сторож» (poseWatch, diag) */
+  poseDetect(v) {
+    const d = this.pd || (this.pd = { calls: 0, hits: 0, errs: 0, err: '' });
+    d.calls += 1;
+    try {
+      const res = this.landmarker.detectForVideo(this.poseFrame(v), stamp(this.landmarker));
+      if (this.pw) this.pw.errRow = 0;
+      if (firstPose(res)) d.hits += 1;
+      return res;
+    } catch (e) {
+      d.errs += 1; d.err = String((e && e.message) || e).slice(0, 140);
+      if (this.pw) this.pw.errRow = (this.pw.errRow || 0) + 1;
+      return null;
+    }
+  }
+
+  /** Каким вариантом сейчас считается поза: 'GPU' | 'CPU', с пометкой '·видео', если нейросеть получает само видео */
+  poseLabel() {
+    const n = this.landmarker && this.landmarker.noir;
+    return n ? `${n.delegate}${this.poseDirect ? '·видео' : ''}` : '';
+  }
+
+  /**
+   * «Сторож» нейросети позы. Она бывает загружена, но молчит: на части телефонов видеокарта возвращает пустой ответ
+   * без единой ошибки, и человек в кадре «не находится». Поэтому, если позы нет дольше POSE_PATIENCE (или ошибки идут
+   * подряд), пробуем следующий вариант по кругу: тот же расчёт на процессоре, затем нейросеть получает само видео
+   * вместо уменьшенной копии. Вариант, который увидел человека, остаётся.
+   * Чтобы не уйти с исправной видеокарты зря (человека могло просто не быть в кадре), запасной вариант после первой
+   * найденной позы сверяется с основным на том же кадре: основной тоже видит — возвращаемся на него; трижды промолчал —
+   * он на этом устройстве не работает, запоминаем это, и в следующий раз сайт начнёт сразу с рабочего.
+   * Лишняя нейросеть после сверки закрывается.
+   */
+  poseWatch(now, got, v) {
+    if (typeof window !== 'undefined' && window.__NOIR_TEST_LANDMARKER) return; // подставная нейросеть из проверок
+    const first = this.landmarker && this.landmarker.noir;
+    if (!first) return;
+    const w = this.pw || (this.pw = { since: now, at: 0, round: 0, errRow: 0, busy: false, sure: false, ab: 0, plan: (() => {
+      const a = first.delegate, b = a === 'GPU' ? 'CPU' : 'GPU';
+      return [[a, false], [b, false], [b, true], [a, true]];
+    })() });
+    // страница была свёрнута или камера переключалась: это время не считается «человека нет»
+    if (now - (w.tick || now) > 1000) w.since = now;
+    w.tick = now;
+    if (got) {
+      w.since = now; w.round = 0;
+      if (this.poseStuck) { this.poseStuck = false; this.onStatus({ stuck: false }); }
+      if (w.sure) return;
+      const a = w.plan[0][0], cur = (this.landmarker.noir && this.landmarker.noir.delegate) || a;
+      if (cur === a) { w.sure = true; dropPose('VIDEO', w.plan[1][0]); return; }
+      // запасной вариант увидел человека — сверяем с основным на том же кадре
+      const main = mpReady[`VIDEO:${a}`];
+      let same = false;
+      if (main && main !== this.landmarker) {
+        let r = null;
+        try { r = main.detectForVideo(this.poseFrame(v), stamp(main)); } catch { r = null; }
+        same = !!firstPose(r); closeMasks(r);
+      }
+      if (same) {
+        this.landmarker = main; w.at = this.poseDirect ? 3 : 0; w.sure = true;
+        dropPose('VIDEO', cur);
+        this.onStatus({ pose: this.poseLabel() });
+      } else if (++w.ab >= 3 || !main) {
+        w.sure = true; poseStore(cur);
+        if (main && main !== this.landmarker) dropPose('VIDEO', a);
+      }
+      return;
+    }
+    if (typeof document !== 'undefined' && document.hidden) { w.since = now; return; }
+    // вариант уже доказал, что видит человека: значит, сейчас в кадре просто никого нет — не дёргаем нейросеть зря
+    const base = (typeof window !== 'undefined' && window.__NOIR_TEST_PATIENCE) || POSE_PATIENCE; // в проверках ждём меньше
+    const patience = w.sure ? base * 4 : base;
+    if (w.busy || (now - w.since < patience && w.errRow < 8)) return;
+    w.busy = true; w.sure = false;
+    const at = (w.at + 1) % w.plan.length;
+    const [delegate, direct] = w.plan[at];
+    loadMediaPipe('VIDEO', delegate).then((lmk) => {
+      if (this.pw !== w) return;
+      // пока создавался запасной вариант, прежний увидел человека — запасной не нужен
+      if (w.sure) { if (lmk !== this.landmarker) dropPose('VIDEO', delegate); return; }
+      this.landmarker = lmk; this.poseDirect = direct; w.ab = 0;
+    }).catch(() => { /* этот вариант на устройстве не создаётся — остаёмся на прежнем, круг идёт дальше */ }).then(() => {
+      if (this.pw !== w) return;
+      w.busy = false;
+      if (w.sure) return;
+      w.at = at;
+      if (at === 0) w.round += 1;
+      w.since = performance.now(); w.errRow = 0;
+      // все варианты перебраны, а человека так и не было ни разу: говорим об этом прямо и показываем диагностику
+      this.poseStuck = w.round >= 1 && !(this.pd && this.pd.hits);
+      this.onStatus({ pose: this.poseLabel(), stuck: this.poseStuck, ...(this.poseStuck ? { hint: 'NO_BODY_LONG' } : {}) });
+    });
+  }
+
+  /** Короткая сводка для строки диагностики на экране камеры: что загружено и что нейросеть отвечает */
+  diag() {
+    const n = (this.landmarker && this.landmarker.noir) || {}, d = this.pd || { calls: 0, hits: 0, errs: 0, err: '' }, v = this.video || {};
+    const inp = this.poseDirect || !this.poseIn ? `${v.videoWidth || 0}×${v.videoHeight || 0}` : `${this.poseIn.width}×${this.poseIn.height}`;
+    return { mp: n.version || '', delegate: n.delegate || '', direct: !!this.poseDirect, input: inp, video: `${v.videoWidth || 0}×${v.videoHeight || 0}`,
+      calls: d.calls, hits: d.hits, errs: d.errs, err: d.err, crashes: d.crashes || 0, crash: d.crash || '', round: this.pw ? this.pw.round : 0, clock: this.noClock ? 'stuck' : 'ok',
+      level: this.q ? this.q.level : 0, seg: this.segmenter ? (this.segDelegate || '?') : '' };
   }
 
   updateSeg(m, lm = null) {
@@ -1807,9 +2007,6 @@ export async function garmentPreview(src, type, productPhoto) {
  * Возвращает { ok, image } или { ok: false, code } — тогда остаётся ручная посадка.
  */
 export async function fitOnPhoto(photoSrc, { src, type, hex, productPhoto, product = null }) {
-  let landmarker;
-  const test = window.__NOIR_TEST_LANDMARKER;
-  try { landmarker = test || await loadMediaPipe('IMAGE'); } catch (e) { return { ok: false, code: e.code || 'MODEL_FAILED' }; }
   const img = await loadImage(photoSrc);
   const k = Math.min(1, 1280 / Math.max(img.naturalWidth, img.naturalHeight));
   const w = Math.round(img.naturalWidth * k), h = Math.round(img.naturalHeight * k);
@@ -1823,8 +2020,8 @@ export async function fitOnPhoto(photoSrc, { src, type, hex, productPhoto, produ
   engine.layout = () => g;
   await engine.setGarment(src, type, hex, { productPhoto, product });
   let res;
-  try { res = !test && typeof landmarker.detect === 'function' ? landmarker.detect(frame) : landmarker.detectForVideo(frame, performance.now()); } catch { return { ok: false, code: 'MODEL_FAILED' }; }
-  const lm = res && res.landmarks && res.landmarks[0];
+  try { res = await stillPose(frame); } catch (e) { return { ok: false, code: e.code || 'MODEL_FAILED' }; }
+  const lm = firstPose(res);
   const mask = res && res.segmentationMasks && res.segmentationMasks[0];
   if (lm && mask) engine.updateMask(mask);
   try { mask && mask.close && mask.close(); } catch { /* old API */ }
@@ -1883,12 +2080,9 @@ async function cutFromPhoto(src, type) {
   try { pix = bx.getImageData(0, 0, w, h); } catch { return null; } // чужой сайт не разрешил читать картинку
 
   // 1) поза модели
-  const test = typeof window !== 'undefined' && window.__NOIR_TEST_LANDMARKER;
-  const lmk = test || await loadMediaPipe('IMAGE');
-  let res = null;
-  try { res = !test && typeof lmk.detect === 'function' ? lmk.detect(base) : lmk.detectForVideo(base, performance.now()); } catch { res = null; }
-  try { ((res && res.segmentationMasks) || []).forEach((m) => m && m.close && m.close()); } catch { /* старый API */ }
-  const lm = res && res.landmarks && res.landmarks[0];
+  const res = await stillPose(base);
+  closeMasks(res);
+  const lm = firstPose(res);
   if (!lm) return null;
 
   // 2) где одежда
