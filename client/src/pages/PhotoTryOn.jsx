@@ -234,7 +234,7 @@ export default function PhotoTryOn({ token, product: initial, onExit, onLive = n
         {onLive && <ModeSwitch mode="photo" onChange={(m) => { if (m === 'live') onLive(); }} />}
       </div>
       <div className="photo-layout">
-        <div className="photo-stage-wrap">
+        <div className="photo-stage-wrap" style={{ '--pr': photo.ratio }}>
           <div className="photo-stage" ref={stage} style={{ aspectRatio: `1 / ${photo.ratio}` }}>
             {showAuto ? <img src={auto.image} alt={tr(product.name)} className="photo-bg photo-fitted" draggable="false" /> : <>
               <img src={photo.src} alt="" className="photo-bg" draggable="false" />
@@ -305,6 +305,19 @@ export default function PhotoTryOn({ token, product: initial, onExit, onLive = n
           </section>
         </div>
       </div>
+      {/* телефон: главное действие всегда под пальцем — не нужно прокручивать мимо фото и каталога */}
+      {!result && !gen.busy && busy !== 'ai' && (
+        <div className="photo-cta" data-cta={photo.own ? 'ai' : 'photo'}>
+          {photo.own ? (
+            <button type="button" className="btn btn-ai btn-block btn-xl" onClick={genAi} disabled={!supported}><IconSpark size={18} /> {t('photo.aiReal')}</button>
+          ) : (
+            <label className="btn btn-light btn-block btn-xl"><IconImage size={18} /> {t('photo.upload')}
+              <input type="file" accept="image/*" hidden onChange={(e) => { pick(e.target.files[0]); e.target.value = ''; }} />
+            </label>
+          )}
+          <small>{!photo.own ? t('photo.needPhoto') : supported ? t('photo.ctaNote') : t('vton.onlyTops')}</small>
+        </div>
+      )}
       {(gen.busy || busy === 'ai') && <AiProgress image={photo.src} stage={gen.busy ? gen.stage : { stage: 'generating', model: 'FASHN AI', expected: 20 }} onCancel={gen.busy ? gen.cancel : null} />}
       <AiError gen={gen} onRetry={finishAi} />
       <AiResult result={result} product={product} onClose={() => setResult(null)} onBuy={buy} />

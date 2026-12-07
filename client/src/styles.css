@@ -668,7 +668,9 @@ html, body { overflow-x: hidden; }
 .photo-top strong { font-weight: 500; }
 .photo-layout { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 28px; align-items: start; }
 .photo-stage-wrap { max-width: 520px; width: 100%; margin: 0 auto; }
-.photo-stage { position: relative; width: 100%; overflow: hidden; background: #111; touch-action: none; user-select: none; }
+/* touch-action: pan-y — страница прокручивается и тогда, когда палец стоит на фото. Раньше здесь было none:
+   высокое фото занимало весь экран телефона, и страницу нельзя было сдвинуть к шагам и кнопке генерации. */
+.photo-stage { position: relative; width: 100%; overflow: hidden; background: #111; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
 .photo-bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
 .photo-garment { position: absolute; cursor: grab; filter: drop-shadow(0 12px 18px rgba(0,0,0,.45)); touch-action: none; }
 .photo-garment:active { cursor: grabbing; }
@@ -682,6 +684,17 @@ html, body { overflow-x: hidden; }
 .photo-products .cam-prod { border-color: var(--line); }
 .photo-products .cam-prod.active { border-color: var(--ink); }
 @media (max-width: 860px) { .photo-layout { grid-template-columns: 1fr; } }
+/* Телефон: фото целиком помещается в верхнюю часть экрана (ширина считается от высоты и пропорций снимка),
+   а главное действие — загрузить фото или сгенерировать примерку — закреплено внизу, без прокрутки мимо каталога. */
+.photo-cta { display: none; }
+@media (max-width: 860px) {
+  .photo-stage-wrap { max-width: min(520px, calc(56vh / var(--pr, 1.4))); }
+  .photo-try { padding-bottom: calc(128px + env(safe-area-inset-bottom)); }
+  .photo-cta { display: grid; gap: 6px; position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; padding: 12px 14px max(12px, env(safe-area-inset-bottom)); background: rgba(10, 10, 13, .94); border-top: 1px solid rgba(255, 255, 255, .12); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+  .photo-cta small { text-align: center; font-size: 12px; line-height: 1.3; color: rgba(255, 255, 255, .72); }
+  .photo-cta .btn { margin: 0; }
+}
+@supports (height: 1svh) { @media (max-width: 860px) { .photo-stage-wrap { max-width: min(520px, calc(56svh / var(--pr, 1.4))); } } }
 @media (min-width: 900px) {
   .cam-sheet { left: auto; right: 16px; bottom: 16px; width: 380px; border-radius: 14px; background: rgba(10,10,10,.72); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); padding: 8px 14px 14px; }
   .cam-toggles { right: auto; left: 16px; top: 120px; }
@@ -692,7 +705,8 @@ html, body { overflow-x: hidden; }
 .compare-line { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; transform: translateX(-1px); pointer-events: none; }
 .compare-lbl { position: absolute; top: 10px; font-size: 12px; letter-spacing: 0;  background: rgba(0,0,0,.55); padding: 4px 8px; }
 .compare-lbl.l { left: 10px; } .compare-lbl.r { right: 10px; }
-.compare input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: ew-resize; }
+/* pan-y: ползунок «до/после» двигается по горизонтали, а вертикальный жест прокручивает карточку результата */
+.compare input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: ew-resize; touch-action: pan-y; }
 
 /* ---------- Плавающее окно примерки (Try-On) ---------- */
 .tow { position: fixed; z-index: 120; width: 420px; background: #f7f7f5; box-shadow: 0 30px 80px -20px rgba(0,0,0,.55), 0 0 0 1px rgba(0,0,0,.08); border-radius: 6px; overflow: hidden; animation: towIn .45s var(--ease); }

@@ -523,4 +523,5 @@ export default {
   'm.diag.clock': "video clock is stuck",
   'm.diag.show': "show diagnostics",
   'm.diag.crash': "frame failures {n}",
+  'photo.ctaNote': "The neural network redraws your photo with this item — usually within a minute",
 };
