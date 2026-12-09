@@ -18,6 +18,7 @@ const dyn = {
   'admin.stat.': ['revenue', 'orders', 'newOrders', 'products', 'brands', 'users', 'qrSessions', 'tryons'],
   'cam.': ['INSECURE', 'NO_CAMERA_API', 'DENIED', 'NOT_FOUND', 'BUSY', 'CAMERA_FAILED', 'MODEL_NETWORK', 'MODEL_FAILED', 'INSECURE.help', 'NO_CAMERA_API.help', 'DENIED.help', 'NOT_FOUND.help', 'BUSY.help', 'CAMERA_FAILED.help'],
   'hint.': ['NO_BODY', 'SHOULDERS', 'STEP_BACK', 'FULL_BODY', 'FEET', 'FACE'],
+  'gemini.bad.': ['cyr', 'dots', 'short', 'chars'],
   'gender.': ['men', 'women', 'unisex'], 'lang.': ['ru', 'ky', 'en'], 'photo.match.': ['exact', 'brand', 'similar'],
   'pay.': ['cash', 'card_courier', 'online', 'transfer'], 'paystatus.': ['pay_on_delivery', 'paid', 'awaiting_payment', 'awaiting_transfer'],
   'promo.': ['percent', 'fixed', 'shipping'], 'status.': ['new', 'confirmed', 'shipped', 'delivered', 'cancelled'],

@@ -167,11 +167,20 @@ const submit = '.gemini-settings button[type=submit]';
 await p.fill(field, 'abc');
 await p.click(submit);
 ok(/не ключ/.test(await p.textContent('.gemini-settings .field-error')) && !gem.log.length, 'не похоже на ключ — подсказка, без запроса в Google');
+// частые ошибки при вставке: сайт говорит, что именно не так, и в Google ничего не отправляет
+await p.fill(field, 'АQ.' + KEY.slice(3)); // первая буква — русская «А»: ключ набирали руками на русской раскладке
+await p.click(submit);
+const hintCyr = await p.textContent('.gemini-settings .field-error');
+await p.fill(field, 'AIza…ijklm');
+await p.click(submit);
+const hintDots = await p.textContent('.gemini-settings .field-error');
+ok(/русские буквы/.test(hintCyr) && /сокращённая запись/.test(hintDots) && !gem.log.length, 'подсказка называет причину: русские буквы в ключе или скопирована сокращённая запись с точками');
 await p.fill(field, BAD);
 await p.click(submit);
 await p.waitForSelector('.gemini-settings .field-error', { timeout: 8000 });
 ok(/не подошёл/.test(await p.textContent('.gemini-settings .field-error')) && !(await stored()) && gem.log.some((x) => x.method === 'GET' && x.action === 'list' && x.key === BAD), 'неверный ключ: проверка бесплатным запросом (список моделей), ключ не сохранён');
-await p.fill(field, KEY);
+// ключ вставлен «как из мессенджера»: в кавычках, с пробелами и переносом строки — лишнее убирается само
+await p.fill(field, `  "${KEY.slice(0, 12)} ${KEY.slice(12)}"\n`);
 await p.click(submit);
 await p.waitForSelector('.gemini-settings', { state: 'detached', timeout: 8000 });
 const t1 = await toastText();

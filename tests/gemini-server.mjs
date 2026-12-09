@@ -41,7 +41,7 @@ const PORT = 3996;
 const dbDir = fs.mkdtempSync(path.join(os.tmpdir(), 'noir-gem-'));
 const srv = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'server/index.js'], {
   cwd: root, stdio: 'ignore',
-  env: { ...process.env, PORT: String(PORT), HTTPS_PORT: '3995', DB_PATH: path.join(dbDir, 't.db'), FASHN_API_KEY: '', GEMINI_API_KEY: KEY, GEMINI_API_URL: mockUrl, GEMINI_MODEL: 'gemini-nano-banana-2.1', PUBLIC_URL: 'https://shop.test' },
+  env: { ...process.env, PORT: String(PORT), HTTPS_PORT: '3995', DB_PATH: path.join(dbDir, 't.db'), FASHN_API_KEY: '', AI_DAILY_LIMIT: '5', GEMINI_API_KEY: KEY, GEMINI_API_URL: mockUrl, GEMINI_MODEL: 'gemini-nano-banana-2.1', PUBLIC_URL: 'https://shop.test' },
 });
 const B = `http://localhost:${PORT}`;
 let cookie = '';
@@ -91,6 +91,10 @@ try {
   g.mode = 'noimage';
   const n = await req('/api/m/' + s.token + '/ai', 'POST', { productId: p.id, personImage: person, garmentImage: person });
   t(n.status === 502 && /AI_GENERATION_FAILED/.test(n.text), 'Google не вернул картинку → AI_GENERATION_FAILED');
+  // ключ один на всех посетителей, платит владелец сайта: после дневного потолка (здесь 5) в Google больше ничего не уходит
+  const before = g.log.length;
+  const lim = await req('/api/m/' + s.token + '/ai', 'POST', { productId: p.id, personImage: person, garmentImage: person });
+  t(lim.status === 429 && /AI_DAILY_LIMIT/.test(lim.text) && g.log.length === before, 'дневной потолок AI-примерок: шестой запрос за сутки отклонён, в Google он не ушёл');
 } catch (e) {
   t(false, 'исключение: ' + e.message);
 } finally {

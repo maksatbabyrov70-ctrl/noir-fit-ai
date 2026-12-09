@@ -55,8 +55,15 @@ const PLAN = [
 const TOP_LEVEL = PLAN.length - 1;
 // ступень, на которой это устройство успевало за камерой в прошлый раз: с неё и начинаем
 const LEVEL_KEY = 'noir_fit_level';
-const levelStored = () => { try { const v = Number(localStorage.getItem(LEVEL_KEY)); return v >= 1 && v <= TOP_LEVEL ? Math.round(v) : 0; } catch { return 0; } };
-const levelStore = (v) => { try { if (v > 0) localStorage.setItem(LEVEL_KEY, String(v)); else localStorage.removeItem(LEVEL_KEY); } catch { /* приватный режим */ } };
+// null — об этом устройстве ещё ничего не известно (ступень 0 тоже запоминается: быстрому телефону незачем каждый раз разгоняться)
+const levelStored = () => { try { const s = localStorage.getItem(LEVEL_KEY); const v = Number(s); return s !== null && s !== '' && Number.isInteger(v) && v >= 0 && v <= TOP_LEVEL ? v : null; } catch { return null; } };
+const levelStore = (v) => { try { localStorage.setItem(LEVEL_KEY, String(v)); } catch { /* приватный режим */ } };
+/**
+ * С какой ступени начинает устройство, которое открыло примерку впервые. Телефону посадка «по фигуре» в одном кадре
+ * обычно не по силам (выходит около 16 кадров в секунду из 30), а судят о сайте как раз по первым секундам.
+ * Поэтому телефон и планшет сразу начинают со второй ступени; есть запас — регулятор сам поднимет качество.
+ */
+const levelDefault = () => { try { return window.matchMedia('(pointer: coarse)').matches ? 2 : 0; } catch { return 0; } };
 
 // Индексы точек MediaPipe Pose
 const L = { nose: 0, lEar: 7, rEar: 8, lSh: 11, rSh: 12, lHip: 23, rHip: 24, lKnee: 25, rKnee: 26, lAnk: 27, rAnk: 28, lHeel: 29, rHeel: 30, lToe: 31, rToe: 32 };
@@ -862,7 +869,8 @@ export class TryOnEngine {
     if (key !== q.key) {
       if (q.key) q.by[q.key] = q.level;
       q.key = key;
-      const lv = q.by[key] != null ? q.by[key] : key === '11' ? levelStored() : 0;
+      const known = key === '11' ? levelStored() : 0;
+      const lv = q.by[key] != null ? q.by[key] : known != null ? known : levelDefault();
       q.low = 0; q.high = 0; q.seen = 0; q.ups = 0; q.at = now;
       if (lv !== q.level) { q.level = lv; this.applyQuality(); }
     }

@@ -309,8 +309,9 @@ export function GeminiKeyModal({ open, onClose }) {
   useEffect(() => { if (open) { setV(geminiKey.get()); setModel(geminiKey.model()); setSize(geminiKey.size()); setState(null); } }, [open]);
   const save = async (e) => {
     e.preventDefault();
-    const key = v.trim();
-    if (!geminiKey.valid(key)) { setState({ error: t('gemini.bad') }); return; }
+    const key = geminiKey.clean(v); // пробелы, переносы строк и кавычки по краям убираем сами
+    if (key !== v) setV(key);
+    if (!geminiKey.valid(key)) { setState({ error: t(`gemini.bad.${geminiKey.why(key)}`) }); return; }
     setState('checking');
     let note = 'gemini.saved';
     try { const r = await checkGeminiKey(key, model); if (!r.listed) note = 'gemini.savedNoModel'; } catch (x) {

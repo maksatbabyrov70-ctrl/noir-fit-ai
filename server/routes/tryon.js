@@ -124,6 +124,22 @@ module.exports = (r) => {
     return decart.clientToken();
   });
 
+  /**
+   * Дневной потолок платных AI-примерок на весь сайт. Ключ нейросети один на всех посетителей, а каждая картинка
+   * списывается со счёта владельца сайта: без потолка один настойчивый гость потратит весь баланс.
+   * AI_DAILY_LIMIT в .env — сколько генераций в сутки (по умолчанию 60, 0 — без потолка).
+   * Счётчик живёт в памяти: после перезапуска сервера отсчёт начинается заново.
+   */
+  const aiDay = { day: '', n: 0 };
+  const aiBudget = () => {
+    const max = Number(process.env.AI_DAILY_LIMIT ?? 60);
+    if (!(max > 0)) return;
+    const day = new Date().toISOString().slice(0, 10);
+    if (aiDay.day !== day) { aiDay.day = day; aiDay.n = 0; }
+    if (aiDay.n >= max) fail(429, 'AI_DAILY_LIMIT');
+    aiDay.n += 1;
+  };
+
   /** Настоящая AI-генерация через FASHN или Google Gemini (ключ только на сервере) */
   r.post('/api/m/:token/ai', async (ctx) => {
     const s = sessionByToken(ctx.params.token);
@@ -134,6 +150,7 @@ module.exports = (r) => {
     if (!provider) fail(503, 'AI_NOT_CONFIGURED');
     const okImg = (d) => /^data:image\/(png|jpeg|webp);base64,/.test(String(d || '')) && String(d).length < 9e6;
     if (!okImg(ctx.body.personImage) || !okImg(ctx.body.garmentImage)) fail(400, 'INVALID_IMAGE');
+    aiBudget();
     pushEvent(s, 'ai_started', { productId: p.id });
     const en = (x) => (x && typeof x === 'object' ? x.en || x.ru || '' : '');
     const out = await provider.tryOn({ personImage: ctx.body.personImage, garmentImage: ctx.body.garmentImage, garmentType: p.type, color: en(c.name), brand: p.brand && p.brand.name, name: en(p.name) });

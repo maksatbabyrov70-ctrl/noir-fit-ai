@@ -44,12 +44,26 @@ const store = {
 };
 const changed = () => { try { window.dispatchEvent(new Event('noir:gemini')); } catch { /* вне браузера */ } };
 
+/**
+ * Ключ часто вставляют с лишним: пробелы и переносы строк из мессенджера, невидимые символы, кавычки по краям.
+ * Всё это убирается само — в самом ключе таких символов не бывает.
+ */
+const cleanKey = (v) => String(v || '').replace(/[\s\u200B-\u200D\u2060\uFEFF]+/g, '').replace(/^["'«»“”‘’`]+|["'«»“”‘’`]+$/g, '');
+
 /** Ключ, выбранная модель и чёткость — только в этом браузере */
 export const geminiKey = {
   get: () => store.get(KEY),
-  set(v) { store.set(KEY, String(v || '').trim()); changed(); },
+  clean: cleanKey,
+  set(v) { store.set(KEY, cleanKey(v)); changed(); },
+  /** Почему строка не похожа на ключ: cyr — русские буквы, dots — сокращённая запись с точками, short — не целиком, chars — лишние символы */
+  why(v) {
+    const s = cleanKey(v);
+    if (/[\u0400-\u04FF]/.test(s)) return 'cyr';
+    if (/…|\.{3,}|[•●*]{2,}/.test(s)) return 'dots';
+    return s.length < 20 ? 'short' : 'chars';
+  },
   // формат не проверяем по первым буквам: у новых ключей Google он может отличаться; настоящая проверка — запрос в Google
-  valid: (v) => /^[A-Za-z0-9._~+/=-]{20,400}$/.test(String(v || '').trim()),
+  valid: (v) => /^[A-Za-z0-9._~+/=-]{20,400}$/.test(cleanKey(v)),
   model() { const m = store.get(MODEL); return GEMINI_MODELS.some((x) => x.id === m && !x.legacy) ? m : GEMINI_MODELS[0].id; },
   setModel(m) { store.set(MODEL, GEMINI_MODELS.some((x) => x.id === m) ? m : ''); changed(); },
   size() { const z = store.get(SIZE); return GEMINI_SIZES.includes(z) ? z : '2K'; },

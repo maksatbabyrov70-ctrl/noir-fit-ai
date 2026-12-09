@@ -201,9 +201,27 @@ const COSTLY = (cost) => {
   // подставная камера Chromium называет себя «20 кадров в секунду», хотя даёт 30 — как настоящая камера телефона
   try { const gs = MediaStreamTrack.prototype.getSettings; MediaStreamTrack.prototype.getSettings = function getSettings() { return { ...gs.call(this), frameRate: 30 }; }; } catch { /* нет камеры */ }
 };
+// новый телефон (о нём ещё ничего не известно) не ждёт подбора: сразу начинает со второй ступени
+const fresh = await browser.newContext(phone);
+await fresh.addInitScript(FAKES);
+await fresh.addInitScript(COSTLY, { pose: 18, mask: 6, seg: 20 });
+await fresh.route(/^https?:\/\//, (r) => (new URL(r.request().url()).hostname === 'images.pexels.com' ? r.fulfill({ status: 200, contentType: 'image/jpeg', headers: { 'access-control-allow-origin': '*' }, body: PHOTO }) : r.abort()));
+const fr = await fresh.newPage();
+fr.on('pageerror', (e) => errors.push(e.message));
+await fr.goto(`${PAGE}#/m/${tok}/tryon`);
+await fr.waitForSelector('.cam-status', { timeout: 15000 });
+await fr.waitForFunction(() => /Фигура распознана/.test((document.querySelector('.cam-status') || {}).textContent || '') && Number(document.querySelector('.cam-status').dataset.level) > 0, null, { timeout: 15000 }).catch(() => {});
+const frLevel = Number(await fr.getAttribute('.cam-status', 'data-level')) || 0;
+await fr.waitForTimeout(2200);
+const frFps = Number((/(\d+)\s*FPS/.exec(await fr.textContent('.cam-status')) || [])[1] || 0);
+ok(frLevel === 2 && frFps >= 20, `новый телефон сразу начинает со второй ступени: уже в первые секунды ${frFps} кадров в секунду, без ожидания подбора`);
+await fresh.close();
+
 const slow = await browser.newContext(phone);
 await slow.addInitScript(FAKES);
 await slow.addInitScript(COSTLY, { pose: 18, mask: 6, seg: 20 });
+// «до» меряем на ступени 0 — как у телефона, который в прошлый раз обходился без ступеней (один раз, дальше ступень живёт сама)
+await slow.addInitScript(() => { try { if (!sessionStorage.getItem('lv0')) { sessionStorage.setItem('lv0', '1'); localStorage.setItem('noir_fit_level', '0'); } } catch { /* ignore */ } });
 await slow.route(/^https?:\/\//, (r) => (new URL(r.request().url()).hostname === 'images.pexels.com' ? r.fulfill({ status: 200, contentType: 'image/jpeg', headers: { 'access-control-allow-origin': '*' }, body: PHOTO }) : r.abort()));
 const c = await slow.newPage();
 c.on('pageerror', (e) => errors.push(e.message));
@@ -246,12 +264,13 @@ await c.waitForTimeout(2300);
 const again1 = { level: await levelOf(c), fps: await fpsOf(c) };
 ok(savedLevel >= 2 && again1.level >= 2 && again1.fps >= fps0 * 1.3, `ступень запомнена для устройства (${savedLevel}): при следующем открытии камеры примерка сразу идёт быстро — ${again1.fps} кадров в секунду без разгона`);
 // посадку «по фигуре» выключили: вещь просто накладывается по точкам тела — силуэт и нейросеть одежды больше не нужны
+const keptLevel = await c.evaluate(() => Number(localStorage.getItem('noir_fit_level')));
 await c.click('.cam-toggles button:nth-child(1)');
 await c.waitForFunction(() => Number(document.querySelector('.cam-status').dataset.level) === 0, null, { timeout: 5000 }).catch(() => {});
 await c.waitForTimeout(1500);
 const rOff = await rates(c, 2000);
 const off1 = { fps: await fpsOf(c), level: await levelOf(c), saved: await c.evaluate(() => Number(localStorage.getItem('noir_fit_level'))) };
-ok(rOff.mask === 0 && rOff.seg === 0 && off1.level === 0 && rOff.pose >= off1.fps * 0.85 && off1.fps >= 25 && off1.saved === 3, `без посадки по фигуре силуэт и нейросеть одежды не считаются (${rOff.mask.toFixed(0)} и ${rOff.seg.toFixed(0)} раз в секунду), ступень такой примерки — ${off1.level}: поза в каждом кадре, ${off1.fps} кадров в секунду; для посадки по фигуре по-прежнему помнится ступень ${off1.saved}`);
+ok(rOff.mask === 0 && rOff.seg === 0 && off1.level === 0 && rOff.pose >= off1.fps * 0.85 && off1.fps >= 25 && keptLevel >= 2 && off1.saved === keptLevel, `без посадки по фигуре силуэт и нейросеть одежды не считаются (${rOff.mask.toFixed(0)} и ${rOff.seg.toFixed(0)} раз в секунду), ступень такой примерки — ${off1.level}: поза в каждом кадре, ${off1.fps} кадров в секунду; для посадки по фигуре по-прежнему помнится ступень ${off1.saved}`);
 await c.click('.cam-toggles button:nth-child(1)');
 const back = await c.waitForFunction(() => Number(document.querySelector('.cam-status').dataset.level) >= 2, null, { timeout: 5000 }).then(() => true).catch(() => false);
 await c.waitForTimeout(2200);
@@ -267,7 +286,7 @@ const ecoPage = async (init, costs, level) => {
   await x.addInitScript(FAKES);
   await x.addInitScript(COSTLY, costs);
   if (init) await x.addInitScript(init);
-  if (level) await x.addInitScript((lv) => { try { localStorage.setItem('noir_fit_level', String(lv)); } catch { /* ignore */ } }, level);
+  await x.addInitScript((lv) => { try { if (!sessionStorage.getItem('lvset')) { sessionStorage.setItem('lvset', '1'); localStorage.setItem('noir_fit_level', String(lv)); } } catch { /* ignore */ } }, level);
   await x.route(/^https?:\/\//, (r) => (new URL(r.request().url()).hostname === 'images.pexels.com' ? r.fulfill({ status: 200, contentType: 'image/jpeg', headers: { 'access-control-allow-origin': '*' }, body: PHOTO }) : r.abort()));
   const pg = await x.newPage();
   pg.on('pageerror', (e) => errors.push(e.message));
@@ -290,9 +309,17 @@ const eco1 = await avgFps(eco.pg, 3);
 const ecoDraw = await redraws(eco.pg, 2000);
 ok(ecoTop && eco1 >= 23 && eco1 >= eco0 * 1.5 && ecoDraw.draws < ecoDraw.frames * 0.75, `экран обновляется 30 раз в секунду (энергосбережение): ступень 4, вещь рисуется заново ${ecoDraw.draws.toFixed(0)} раз в секунду из ${ecoDraw.frames.toFixed(0)} кадров, остальные — прошлый рисунок со сдвигом; кадров ${eco1.toFixed(0)} вместо ${eco0}`);
 await eco.x.close();
-// Рисунок вещи на ступени 4 тот же, что на ступени 3. Человек стоит на месте; ступени переключаются по очереди на одной
-// странице (по картинке подставной камеры ходит светлое пятно и меняет свет на вещи — так оно мешает обеим одинаково).
-const s4 = await ecoPage(() => { window.__still = true; }, { pose: 0, mask: 0, seg: 0 }, 4);
+// Рисунок вещи на ступени 4 тот же, что на ступени 3. Человек стоит на месте; ступени переключаются по очереди на одной странице.
+// камера здесь — неподвижная картинка (один и тот же кадр 30 раз в секунду): свет на вещи не меняется, сравнение честное
+const s4 = await ecoPage(() => {
+  window.__still = true;
+  const cv = document.createElement('canvas'); cv.width = 640; cv.height = 480;
+  const cx = cv.getContext('2d');
+  const paint = () => { const g = cx.createLinearGradient(0, 0, 640, 480); g.addColorStop(0, '#9aa0aa'); g.addColorStop(1, '#3d4148'); cx.fillStyle = g; cx.fillRect(0, 0, 640, 480); requestAnimationFrame(paint); };
+  paint();
+  const stream = cv.captureStream(30);
+  navigator.mediaDevices.getUserMedia = async () => stream;
+}, { pose: 0, mask: 0, seg: 0 }, 4);
 await s4.pg.waitForTimeout(2200);
 const setLevel = (lv) => s4.pg.evaluate((n) => { const e = window.__eng; e.q.level = n; e.q.by[e.q.key] = n; e.q.low = 0; e.q.high = 0; e.applyQuality(); }, lv);
 const sample = () => s4.pg.evaluate(() => {
@@ -318,7 +345,7 @@ const dimPage = async (level) => {
   await x.addInitScript(FAKES);
   await x.addInitScript(COSTLY, { pose: 2, mask: 0, seg: 2 });
   await x.addInitScript(DIM);
-  if (level) await x.addInitScript((lv) => { try { localStorage.setItem('noir_fit_level', String(lv)); } catch { /* ignore */ } }, level);
+  await x.addInitScript((lv) => { try { if (!sessionStorage.getItem('lvset')) { sessionStorage.setItem('lvset', '1'); localStorage.setItem('noir_fit_level', String(lv)); } } catch { /* ignore */ } }, level);
   await x.route(/^https?:\/\//, (r) => (new URL(r.request().url()).hostname === 'images.pexels.com' ? r.fulfill({ status: 200, contentType: 'image/jpeg', headers: { 'access-control-allow-origin': '*' }, body: PHOTO }) : r.abort()));
   const pg = await x.newPage();
   pg.on('pageerror', (e) => errors.push(e.message));

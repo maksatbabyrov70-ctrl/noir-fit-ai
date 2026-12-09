@@ -572,4 +572,9 @@ export default {
   'err.INVALID_LINK': "A link starting with https:// is required",
   'product.payTransfer': "You can also pay by QR transfer ({bank}).",
   'transfer.howTo': "Show the QR and number for payment",
+  'err.AI_DAILY_LIMIT': "Today's AI try-ons on the site have run out. Try tomorrow or try the item on in the camera.",
+  'gemini.bad.cyr': "This doesn't look like a key: it has Cyrillic letters. Don't type the key by hand — copy it with the button in Google AI Studio.",
+  'gemini.bad.dots': "This looks like the shortened form of the key, with dots. In Google AI Studio press the copy icon next to the key to copy it in full.",
+  'gemini.bad.short': "This doesn't look like a key: it is too short. Copy the whole key with the button in Google AI Studio.",
+  'gemini.bad.chars': "This doesn't look like a key: it has extra characters. Copy the key with the button in Google AI Studio and paste it without adding anything.",
 };
