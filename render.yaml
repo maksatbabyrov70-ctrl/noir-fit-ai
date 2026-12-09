@@ -1,0 +1,27 @@
+# Полная версия NOIR FIT AI на хостинге Render (render.com), бесплатный тариф.
+# Здесь сайт работает с сервером: заказы приходят в админку, а AI-примерка идёт через Google Gemini
+# для всех посетителей. Ключ Gemini вводится один раз в панели Render (поле GEMINI_API_KEY) и хранится
+# только там — ни в коде, ни в браузере посетителя его нет.
+#
+# Запуск: render.com → войти через GitHub → New → Blueprint → выбрать этот репозиторий → вставить ключ → Apply.
+services:
+  - type: web
+    name: noir-fit-ai
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      # ключ Google Gemini: Render спросит его при первом запуске
+      - key: GEMINI_API_KEY
+        sync: false
+      # пароль администратора Render придумает сам; посмотреть — в панели, вкладка Environment
+      - key: ADMIN_PASSWORD
+        generateValue: true
+      # не больше стольких AI-примерок в сутки на весь сайт: платите за них вы
+      - key: AI_DAILY_LIMIT
+        value: "60"
