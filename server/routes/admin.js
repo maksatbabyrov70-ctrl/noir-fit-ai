@@ -4,6 +4,7 @@ const { fail, saveDataUrlImage, removeUpload } = require('../http');
 const S = require('../services');
 const { TYPES, clampHex } = require('../lib/garments');
 const { orderPublic } = require('./account');
+const transfer = require('../lib/transfer');
 
 const requireAdmin = (ctx) => { if (!ctx.user) fail(401, 'AUTH_REQUIRED'); if (ctx.user.role !== 'admin') fail(403, 'FORBIDDEN'); };
 const STATUSES = ['new', 'confirmed', 'shipped', 'delivered', 'cancelled'];
@@ -295,6 +296,28 @@ module.exports = (r) => {
       db.prepare('UPDATE orders SET status=?, payment_status=? WHERE id=?').run(status, pay, o.id);
     });
     return orderPublic(db.prepare('SELECT * FROM orders WHERE id=?').get(o.id));
+  });
+
+  /**
+   * Оплата переводом. Деньги приходят продавцу в банк мимо сайта, поэтому «оплачен» ставит человек:
+   * увидел перевод — подтвердил. Ошибся — можно вернуть «ждёт перевода».
+   */
+  r.put('/api/admin/orders/:number/payment', requireAdmin, (ctx) => {
+    const o = db.prepare('SELECT * FROM orders WHERE number=?').get(ctx.params.number);
+    if (!o) fail(404, 'ORDER_NOT_FOUND');
+    if (o.payment_method !== 'transfer') fail(422, 'NOT_TRANSFER_ORDER');
+    const status = ctx.body.status;
+    if (!['paid', 'awaiting_transfer'].includes(status)) fail(422, 'VALIDATION_ERROR', { status: 'INVALID' });
+    db.prepare('UPDATE orders SET payment_status=? WHERE id=?').run(status, o.id);
+    return orderPublic(db.prepare('SELECT * FROM orders WHERE id=?').get(o.id));
+  });
+
+  /* Реквизиты для оплаты переводом по QR */
+  r.get('/api/admin/payment', requireAdmin, () => transfer.adminView(S.payTransfer()));
+  r.put('/api/admin/payment', requireAdmin, (ctx) => {
+    const { value, errors } = transfer.clean(ctx.body);
+    if (Object.keys(errors).length) fail(422, 'VALIDATION_ERROR', errors);
+    return transfer.adminView(S.setPayTransfer(value));
   });
 
   /* Промокоды */

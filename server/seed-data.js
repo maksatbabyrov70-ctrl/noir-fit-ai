@@ -170,4 +170,12 @@ const PROMOS = [
 const pexelsImage = (id, fallback) => `https://images.pexels.com/photos/${id}/pexels-photo-${id}.jpeg?auto=compress&cs=tinysrgb&w=900${fallback ? '#fb=' + encodeURIComponent(fallback) : ''}`;
 const pexelsPage = (id) => `https://www.pexels.com/photo/${id}/`;
 
-module.exports = { COLORS, SIZES, CATEGORIES, BRANDS, PRODUCTS, describe, PROMOS, pexelsImage, pexelsPage, CATALOG_VERSION: 9 };
+/**
+ * Оплата переводом по QR — реквизиты владельца магазина (MBANK, «Получить перевод»).
+ * link — содержимое его QR-кода ELQR: по этой ссылке приложение любого банка Кыргызстана открывает перевод получателю.
+ * Это не секрет (QR для того и выдаётся, чтобы его показывать плательщикам), списать деньги по нему нельзя.
+ * Администратор может поменять реквизиты или выключить такую оплату в разделе «Оплата».
+ */
+const PAY_TRANSFER = { enabled: true, bank: 'MBANK', name: 'Максатбек Б.', phone: '+996 995 878 758', link: 'https://pay.payqr.kg/qr/#00020101021132440012c2c.mbank.kg01020210129969958787581302125204999953034175911Maksatbek%20B630471a5' };
+
+module.exports = { COLORS, SIZES, CATEGORIES, BRANDS, PRODUCTS, describe, PROMOS, pexelsImage, pexelsPage, PAY_TRANSFER, CATALOG_VERSION: 9 };

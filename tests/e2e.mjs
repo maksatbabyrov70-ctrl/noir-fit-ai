@@ -110,6 +110,7 @@ await d.click('.checkout-form button.btn, form .summary .btn-block');
 await d.waitForSelector('.field-error');
 ok((await d.locator('.field-error').count()) >= 2, 'валидация пустых полей');
 ok(await d.locator('.pay-opt.disabled input[value=online]').isDisabled(), 'онлайн-оплата отключена без провайдера');
+ok(/Перевод по QR \(MBANK\)/.test(await d.textContent('.pay-opt:has(input[value=transfer])')), 'в оформлении заказа есть оплата переводом по QR (MBANK)');
 await d.fill('input[autocomplete=name]', 'Максатбек Бабыров');
 await d.fill('input[type=tel]', '+996 555 123 456');
 await d.fill('input[autocomplete="street-address"]', 'ул. Медерова, 68');

@@ -7,6 +7,7 @@ const qr = require('../lib/qr');
 const fashn = require('../lib/fashn');
 const gemini = require('../lib/gemini');
 const payments = require('../lib/payments');
+const transfer = require('../lib/transfer');
 const { publicBaseUrl } = require('../lib/net');
 
 module.exports = (r) => {
@@ -22,10 +23,13 @@ module.exports = (r) => {
     const sizeOrder = ['XS', 'S', 'M', 'L', 'XL', 'XXL', '28', '30', '32', '34', '36', '38', '39', '40', '41', '42', '43', '44', '45', 'ONE SIZE'];
     const sizes = [...new Set(all.flatMap((p) => p.sizes))].sort((a, b) => (sizeOrder.indexOf(a) + 100 * (sizeOrder.indexOf(a) < 0)) - (sizeOrder.indexOf(b) + 100 * (sizeOrder.indexOf(b) < 0)));
     const prices = all.map((p) => p.price);
+    const pay = transfer.publicView(S.payTransfer());
     return {
       brands, categories, colors: Object.values(colorMap), sizes,
       priceRange: { min: Math.min(...prices, 0), max: Math.max(...prices, 0) },
-      features: { ai: fashn.isConfigured() || gemini.isConfigured(), aiProvider: fashn.isConfigured() ? 'FASHN AI' : gemini.isConfigured() ? 'Google Gemini' : null, live: require('../lib/decart').isConfigured(), onlinePayment: payments.isOnlineAvailable(), paymentProvider: payments.providerName() },
+      features: { ai: fashn.isConfigured() || gemini.isConfigured(), aiProvider: fashn.isConfigured() ? 'FASHN AI' : gemini.isConfigured() ? 'Google Gemini' : null, live: require('../lib/decart').isConfigured(), onlinePayment: payments.isOnlineAvailable(), paymentProvider: payments.providerName(), transfer: !!pay },
+      // оплата переводом по QR: реквизиты продавца (null — выключена)
+      transfer: pay,
       delivery: { price: S.DELIVERY_PRICE, freeFrom: S.FREE_DELIVERY_FROM },
       publicUrl: publicBaseUrl(ctx.req),
     };

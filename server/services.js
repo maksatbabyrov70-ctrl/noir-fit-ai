@@ -2,7 +2,22 @@
 const { db, tx } = require('./db');
 const { fail, randomToken } = require('./http');
 
+const transfer = require('./lib/transfer');
+const seed = require('./seed-data');
+
 const P = (s) => { try { return JSON.parse(s || '{}'); } catch { return {}; } };
+
+/* ---------- Оплата переводом по QR: реквизиты продавца (см. lib/transfer.js) ---------- */
+
+/** Настройки из базы; пока администратор их не менял — реквизиты из seed-data.js */
+function payTransfer() {
+  const row = db.prepare('SELECT value FROM app_meta WHERE key=?').get(transfer.KEY);
+  return transfer.parse(row ? row.value : null, seed.PAY_TRANSFER);
+}
+function setPayTransfer(value) {
+  db.prepare('INSERT INTO app_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(transfer.KEY, JSON.stringify(value));
+  return value;
+}
 const FREE_DELIVERY_FROM = Number(process.env.FREE_DELIVERY_FROM || 5000);
 const DELIVERY_PRICE = Number(process.env.DELIVERY_PRICE || 250);
 
@@ -197,4 +212,4 @@ function addToCart(cartId, variantId, qty = 1) {
   db.prepare("UPDATE carts SET updated_at=datetime('now') WHERE id=?").run(cartId);
 }
 
-module.exports = { FREE_DELIVERY_FROM, DELIVERY_PRICE, P, loadCatalog, searchProducts, getProduct, listCard, ensureCart, attachCartToUser, cartView, addToCart, computeTotals, validPromo };
+module.exports = { FREE_DELIVERY_FROM, DELIVERY_PRICE, P, payTransfer, setPayTransfer, loadCatalog, searchProducts, getProduct, listCard, ensureCart, attachCartToUser, cartView, addToCart, computeTotals, validPromo };

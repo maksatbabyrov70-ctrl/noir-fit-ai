@@ -6,6 +6,7 @@
 import seed from '../../../server/seed-data.js';
 import garments from '../../../server/lib/garments.js';
 import qr from '../../../server/lib/qr.js';
+import transfer from '../../../server/lib/transfer.js';
 
 /** Доставка — как на сервере (server/services.js): 250 сом, бесплатно от 5 000 сом */
 const DELIVERY_PRICE = 250;
@@ -278,6 +279,10 @@ function addToCart(vid, qty = 1) {
   if (cur) cur.qty = next; else db.cart.items.push({ id: nextId(), variantId: f.v.id, qty: next });
 }
 
+/* ---------- оплата переводом по QR: реквизиты продавца (как на сервере, см. server/lib/transfer.js) ---------- */
+// пока администратор в этом браузере ничего не менял — реквизиты из seed-data.js
+const payTransfer = () => transfer.parse(db.payTransfer === undefined ? null : db.payTransfer, seed.PAY_TRANSFER);
+
 /* ---------- заказы ---------- */
 const orderPublic = (o) => ({ number: o.number, viewKey: o.view_key, status: o.status, paymentMethod: o.payment_method, paymentStatus: o.payment_status, name: o.name, phone: o.phone, email: o.email, city: o.city, address: o.address, comment: o.comment, subtotal: o.subtotal, discount: o.discount, delivery: o.delivery, total: o.total, promoCode: o.promo_code, source: o.source, createdAt: o.created_at, items: o.items });
 function orderNumber() {
@@ -307,7 +312,8 @@ on('GET', '/api/meta', () => {
     categories: [...db.categories].sort((a, b) => a.sort - b.sort).map((c) => ({ slug: c.slug, name: c.name, count: all.filter((p) => p.category.slug === c.slug).length })),
     colors: Object.values(colorMap), sizes: [...new Set(all.flatMap((p) => p.sizes))].sort((a, b) => rank(a) - rank(b)),
     priceRange: { min: Math.min(...prices, 0), max: Math.max(...prices, 0) },
-    features: { ai: false, onlinePayment: false, paymentProvider: null, demo: true }, publicUrl: base(),
+    features: { ai: false, onlinePayment: false, paymentProvider: null, demo: true, transfer: payTransfer().enabled }, publicUrl: base(),
+    transfer: transfer.publicView(payTransfer()),
     delivery: { price: DELIVERY_PRICE, freeFrom: FREE_DELIVERY_FROM },
   };
 });
@@ -466,13 +472,14 @@ on('POST', '/api/orders', (q, b) => {
   if (f.email && !EMAIL_RE.test(f.email)) errors.email = 'INVALID_EMAIL';
   if (f.city.length < 2) errors.city = 'REQUIRED';
   if (f.address.length < 5) errors.address = 'REQUIRED';
-  if (!['cash', 'card_courier', 'online'].includes(f.payment)) errors.paymentMethod = 'REQUIRED';
+  if (!['cash', 'card_courier', 'online', 'transfer'].includes(f.payment)) errors.paymentMethod = 'REQUIRED';
   if (Object.keys(errors).length) fail(422, 'VALIDATION_ERROR', errors);
   if (f.payment === 'online') fail(422, 'PAYMENT_NOT_CONFIGURED', { paymentMethod: 'PAYMENT_NOT_CONFIGURED' });
+  if (f.payment === 'transfer' && !payTransfer().enabled) fail(422, 'TRANSFER_NOT_CONFIGURED', { paymentMethod: 'TRANSFER_NOT_CONFIGURED' });
   for (const it of cart.items) { const v = findVariant(it.variantId)?.v; if (!v || v.stock < it.qty) fail(409, 'NOT_ENOUGH_STOCK'); }
   const number = orderNumber(), viewKey = rnd(12);
   const o = { id: nextId(), number, view_key: viewKey, user_id: db.userId || null, name: f.name, phone: f.phone, email: f.email, city: f.city, address: f.address, comment: f.comment,
-    payment_method: f.payment, payment_status: 'pay_on_delivery', status: 'new', subtotal: cart.subtotal, discount: cart.discount, delivery: cart.delivery, total: cart.total,
+    payment_method: f.payment, payment_status: f.payment === 'transfer' ? 'awaiting_transfer' : 'pay_on_delivery', status: 'new', subtotal: cart.subtotal, discount: cart.discount, delivery: cart.delivery, total: cart.total,
     promo_code: cart.promo?.code || null, source: b.source === 'qr' ? 'qr' : 'web', created_at: now(),
     items: cart.items.map((it) => ({ id: nextId(), product_id: it.product.id, variant_id: it.variantId, title: JSON.stringify(it.product.name), brand: it.product.brand.name, color: JSON.stringify(it.color.name), size: it.size, qty: it.qty, price: it.product.price, image: it.image })) };
   cart.items.forEach((it) => { const fv = findVariant(it.variantId); fv.v.stock -= it.qty; fv.p.popularity = Math.min(100, fv.p.popularity + 1); });
@@ -728,6 +735,23 @@ on('PUT', '/api/admin/orders/:number', (q, b, p) => {
   o.status = b.status;
   if (b.status === 'delivered' && o.payment_status === 'pay_on_delivery') o.payment_status = 'paid';
   return orderPublic(o);
+});
+// оплата переводом: «оплачен» ставит продавец, когда сам увидит деньги в банке
+on('PUT', '/api/admin/orders/:number/payment', (q, b, p) => {
+  needAdmin(); const o = db.orders.find((x) => x.number === p.number);
+  if (!o) fail(404, 'ORDER_NOT_FOUND');
+  if (o.payment_method !== 'transfer') fail(422, 'NOT_TRANSFER_ORDER');
+  if (!['paid', 'awaiting_transfer'].includes(b.status)) fail(422, 'VALIDATION_ERROR', { status: 'INVALID' });
+  o.payment_status = b.status;
+  return orderPublic(o);
+});
+on('GET', '/api/admin/payment', () => { needAdmin(); return transfer.adminView(payTransfer()); });
+on('PUT', '/api/admin/payment', (q, b) => {
+  needAdmin();
+  const { value, errors } = transfer.clean(b);
+  if (Object.keys(errors).length) fail(422, 'VALIDATION_ERROR', errors);
+  db.payTransfer = value;
+  return transfer.adminView(value);
 });
 on('GET', '/api/admin/promos', () => { needAdmin(); return [...db.promos].sort((a, z) => a.code.localeCompare(z.code)); });
 on('POST', '/api/admin/promos', (q, b) => {

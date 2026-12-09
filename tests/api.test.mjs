@@ -54,6 +54,31 @@ try {
   t((await req('/api/tryon/sessions/' + s.id)).body.status === 'connected', 'владелец видит подключение');
   t((await fetch(B + '/api/cart/items', { method: 'POST', body: '{}' })).status === 403, 'CSRF-защита');
   t((await req('/api/admin/stats')).status === 401, 'админка закрыта');
+
+  // Оплата переводом по QR: сайт деньги не принимает, оплату подтверждает продавец
+  const pay = meta.transfer;
+  t(meta.features.transfer === true && pay && pay.bank === 'MBANK' && /^\+996/.test(pay.phone) && pay.link.startsWith('https://pay.payqr.kg/qr/#') && pay.qrSvg.startsWith('<svg'), 'оплата переводом: покупателю отдаются банк, получатель, номер и QR из ссылки продавца');
+  t((await req('/api/admin/payment')).status === 401 && (await req('/api/admin/payment', 'PUT', { enabled: false })).status === 401, 'реквизиты для перевода меняет только администратор');
+  await req('/api/cart/items', 'POST', { variantId: v.id, qty: 1 });
+  const ot = (await req('/api/orders', 'POST', { name: 'Тест', phone: '+996 700 000 000', city: 'Бишкек', address: 'Чуй 1', paymentMethod: 'transfer' })).body;
+  const otv = (await req(`/api/orders/${ot.number}?k=${ot.viewKey}`)).body;
+  t(otv.paymentMethod === 'transfer' && otv.paymentStatus === 'awaiting_transfer', 'заказ с переводом не считается оплаченным сам: статус «ждёт перевода»');
+  t((await req(`/api/admin/orders/${ot.number}/payment`, 'PUT', { status: 'paid' })).status === 401, 'гость не может подтвердить оплату');
+  const guest = cookie;
+  t((await req('/api/auth/login', 'POST', { email: 'admin@noirfit.kg', password: 'NoirAdmin2026' })).status === 200, 'вход администратора');
+  const paid = await req(`/api/admin/orders/${ot.number}/payment`, 'PUT', { status: 'paid' });
+  t(paid.status === 200 && paid.body.paymentStatus === 'paid', 'администратор подтверждает оплату — заказ «оплачен»');
+  t((await req(`/api/admin/orders/${ot.number}/payment`, 'PUT', { status: 'awaiting_transfer' })).body.paymentStatus === 'awaiting_transfer' && (await req(`/api/admin/orders/${o.number}/payment`, 'PUT', { status: 'paid' })).status === 422, 'подтверждение можно отменить; заказ с оплатой при получении так не подтверждается');
+  const bad = await req('/api/admin/payment', 'PUT', { enabled: true, bank: 'MBANK', name: 'Тест', phone: '+996 700 000 000', link: 'javascript:alert(1)' });
+  t(bad.status === 422 && bad.body.details.link === 'INVALID_LINK', 'ссылка для QR — только https: посторонний код в кнопку оплаты не попадёт');
+  const off = await req('/api/admin/payment', 'PUT', { enabled: false, bank: 'MBANK', name: 'Тест', phone: '+996 700 000 000', link: '' });
+  const metaOff = (await req('/api/meta')).body;
+  await req('/api/cart/items', 'POST', { variantId: v.id, qty: 1 });
+  t(off.status === 200 && metaOff.transfer === null && metaOff.features.transfer === false && (await req('/api/orders', 'POST', { name: 'Тест', phone: '+996 700 000 000', city: 'Бишкек', address: 'Чуй 1', paymentMethod: 'transfer' })).status === 422, 'оплату переводом можно выключить: способ исчезает, заказ с ним не принимается');
+  const on2 = await req('/api/admin/payment', 'PUT', { enabled: true, bank: 'Банк', name: 'Айбек А.', phone: '+996 555 000 111', link: '' });
+  const metaOn = (await req('/api/meta')).body;
+  t(on2.status === 200 && metaOn.transfer.name === 'Айбек А.' && metaOn.transfer.qrSvg === null && metaOn.transfer.link === null, 'новые реквизиты сразу видны покупателям; без ссылки QR не рисуется — остаётся номер');
+  cookie = guest;
 } finally { srv.kill(); fs.rmSync(dbDir, { recursive: true, force: true }); }
 console.log(fails ? `\n${fails} ошибок` : '\nВсе API-тесты пройдены');
 process.exit(fails ? 1 : 0);

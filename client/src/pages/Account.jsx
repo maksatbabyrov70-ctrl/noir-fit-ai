@@ -150,6 +150,9 @@ function Orders() {
           </summary>
           <OrderItems items={o.items} />
           <div className="order-foot muted small">{t(`pay.${o.paymentMethod}`)} · {t(`paystatus.${o.paymentStatus}`)} · {o.city}, {o.address}{o.source === 'qr' && ' · QR'}</div>
+          {o.paymentMethod === 'transfer' && o.paymentStatus === 'awaiting_transfer' && o.status !== 'cancelled' && (
+            <Link to={`/order/${o.number}?k=${o.viewKey}`} className="btn btn-outline btn-sm" data-pay-again="1">{t('transfer.howTo')}</Link>
+          )}
         </details>
       ))}
     </div>

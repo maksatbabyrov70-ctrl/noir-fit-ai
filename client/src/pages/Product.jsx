@@ -164,7 +164,7 @@ export default function Product({ params }) {
             </details>
             <details>
               <summary>{t('product.shipping')}</summary>
-              <p>{t('product.shippingText', { price: fmt(delivery.price), sum: fmt(delivery.freeFrom) })} {t('product.payText')}{meta?.features?.onlinePayment ? ` ${t('product.payOnline')}` : ''}</p>
+              <p>{t('product.shippingText', { price: fmt(delivery.price), sum: fmt(delivery.freeFrom) })} {t('product.payText')}{meta?.transfer ? ` ${t('product.payTransfer', { bank: meta.transfer.bank })}` : ''}{meta?.features?.onlinePayment ? ` ${t('product.payOnline')}` : ''}</p>
             </details>
           </div>
         </div>

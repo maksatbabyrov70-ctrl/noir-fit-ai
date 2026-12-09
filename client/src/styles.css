@@ -1927,3 +1927,34 @@ h1 { font-size: clamp(26px, 2.6vw, 36px); }
 .ai-video-opts .chip.on { border-color: #fff; background: #fff; color: var(--ink); }
 .ai-video-opts .chip:has(input:focus-visible) { outline: 2px solid var(--cobalt); outline-offset: 2px; }
 .ai-video-opts input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
+
+/* ---------- Оплата переводом по QR ---------- */
+.pay-card { text-align: left; border: 2px solid var(--ink); padding: 24px; margin: 28px 0 0; display: flex; flex-direction: column; gap: 16px; background: #fff; }
+.pay-card h2 { margin: 0; font-size: 22px; }
+.pay-demo { margin: 0; border-color: var(--cobalt, #1b3cff); }
+.pay-ok { border-color: var(--ok); background: #e3f3e9; text-align: left; }
+.pay-grid { display: grid; grid-template-columns: 220px 1fr; gap: 24px; align-items: start; }
+.pay-qr { display: flex; flex-direction: column; gap: 8px; text-align: center; }
+.pay-qr-img { background: #fff; border: 1px solid var(--line); padding: 6px; line-height: 0; }
+.pay-qr-img svg { width: 100%; height: auto; display: block; }
+.pay-info { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.pay-line { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; align-items: center; }
+.pay-line small { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
+.pay-line strong { font-weight: 600; overflow-wrap: anywhere; }
+.pay-line .chip { padding: 6px 12px; font-size: 12px; cursor: pointer; }
+.pay-sum { font-size: 26px; font-weight: 700; }
+.pay-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.order-pay { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 12px 0 0; border-top: 1px dashed var(--line); margin-top: 12px; }
+.pay-admin { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 32px; align-items: start; margin-top: 20px; }
+.pay-admin-form { display: flex; flex-direction: column; gap: 16px; }
+.pay-admin-form textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; word-break: break-all; }
+.pay-admin-preview { display: flex; flex-direction: column; gap: 8px; align-items: center; text-align: center; border: 1px solid var(--line); padding: 16px; background: #fff; }
+.pay-admin-preview .pay-qr-img { width: 100%; }
+.pay-qr-empty { width: 100%; aspect-ratio: 1; display: grid; place-items: center; border: 1px dashed var(--line); padding: 12px; }
+@media (max-width: 720px) {
+  .pay-card { padding: 18px; }
+  .pay-grid { grid-template-columns: 1fr; }
+  .pay-qr { max-width: 240px; margin: 0 auto; }
+  .pay-admin { grid-template-columns: 1fr; }
+  .pay-admin-preview { max-width: 280px; margin: 0 auto; width: 100%; }
+}

@@ -9,7 +9,7 @@ import { date, confirmAction, sized } from '../lib/format.js';
 import { IconPlus, IconTrash, IconEdit, IconImage, IconCheck, IconArrow } from '../components/Icons.jsx';
 import { loadImage } from '../lib/tryon-engine.js';
 
-const TABS = ['dashboard', 'products', 'brands', 'categories', 'orders', 'promos', 'photos'];
+const TABS = ['dashboard', 'products', 'brands', 'categories', 'orders', 'payment', 'promos', 'photos'];
 const TYPES = ['tshirt', 'longsleeve', 'shirt', 'hoodie', 'jacket', 'puffer', 'pants', 'jeans', 'shorts', 'dress', 'skirt', 'sneakers', 'boots', 'cap', 'bag', 'backpack'];
 const SIZE_PRESETS = { apparel: ['XS', 'S', 'M', 'L', 'XL', 'XXL'], pants: ['28', '30', '32', '34', '36'], shoes: ['38', '39', '40', '41', '42', '43', '44', '45'], one: ['ONE SIZE'] };
 const STATUSES = ['new', 'confirmed', 'shipped', 'delivered', 'cancelled'];
@@ -33,6 +33,7 @@ export default function AdminPage({ params }) {
         {tab === 'brands' && <Brands />}
         {tab === 'categories' && <Categories />}
         {tab === 'orders' && <Orders />}
+        {tab === 'payment' && <Payment />}
         {tab === 'promos' && <Promos />}
         {tab === 'photos' && <PhotoAudit />}
       </main>
@@ -389,6 +390,8 @@ function Orders() {
   const load = () => get(`/api/admin/orders${status ? `?status=${status}` : ''}`).then(setList);
   useEffect(() => { load(); }, [status]);
   const change = async (o, s) => { try { await put(`/api/admin/orders/${o.number}`, { status: s }); toast(t('toast.saved'), 'ok'); load(); } catch (e) { toast(errText(e), 'error'); } };
+  // перевод по QR: деньги приходят в банк мимо сайта, поэтому «оплачен» ставит человек
+  const setPaid = async (o, paid) => { try { await put(`/api/admin/orders/${o.number}/payment`, { status: paid ? 'paid' : 'awaiting_transfer' }); toast(t('toast.saved'), 'ok'); load(); } catch (e) { toast(errText(e), 'error'); } };
   return (
     <>
       <div className="row-between"><h1>{t('admin.orders')}</h1>
@@ -408,10 +411,62 @@ function Orders() {
                 <span className="muted small">{o.city}, {o.address}{o.comment && ` · «${o.comment}»`} · {t(`pay.${o.paymentMethod}`)} · {t(`paystatus.${o.paymentStatus}`)}{o.promoCode && ` · ${o.promoCode}`}{o.source === 'qr' && ' · QR'}</span>
                 <select className="select sm" value={o.status} onChange={(e) => change(o, e.target.value)} aria-label={t('order.status')}>{STATUSES.map((s) => <option key={s} value={s}>{t(`status.${s}`)}</option>)}</select>
               </div>
+              {o.paymentMethod === 'transfer' && o.status !== 'cancelled' && (
+                <div className="order-pay" data-order-pay={o.paymentStatus}>
+                  <span className="muted small">{o.paymentStatus === 'paid' ? t('admin.pay.confirmed') : t('admin.pay.check', { sum: fmt(o.total), n: o.number })}</span>
+                  {o.paymentStatus === 'paid'
+                    ? <button type="button" className="btn btn-outline btn-sm" onClick={() => setPaid(o, false)}>{t('admin.pay.undo')}</button>
+                    : <button type="button" className="btn btn-sm" onClick={() => setPaid(o, true)}><IconCheck size={14} /> {t('admin.pay.confirm')}</button>}
+                </div>
+              )}
             </details>
           ))}
         </div>
       )}
+    </>
+  );
+}
+
+/** Реквизиты для оплаты переводом по QR: банк, получатель, номер и ссылка из QR-кода */
+function Payment() {
+  const { t, toast, errText, meta, refreshMeta } = useApp();
+  const [f, setF] = useState(null);
+  const [errors, setErrors] = useState({});
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { get('/api/admin/payment').then(setF).catch((e) => toast(errText(e), 'error')); }, []);
+  if (!f) return <Spinner />;
+  const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }));
+  const save = async (e) => {
+    e.preventDefault(); setBusy(true); setErrors({});
+    try {
+      setF(await put('/api/admin/payment', { enabled: f.enabled, bank: f.bank, name: f.name, phone: f.phone, link: f.link }));
+      await refreshMeta(); // покупатели сразу видят новые реквизиты
+      toast(t('toast.saved'), 'ok');
+    } catch (err) { setErrors(err.details || {}); toast(errText(err), 'error'); }
+    setBusy(false);
+  };
+  return (
+    <>
+      <h1>{t('admin.pay.title')}</h1>
+      <p className="muted">{t('admin.pay.about')}</p>
+      {meta?.features?.demo && <p className="alert">{t('admin.pay.demoNote')}</p>}
+      <form className="pay-admin" onSubmit={save} noValidate>
+        <div className="pay-admin-form">
+          <label className="check"><input type="checkbox" checked={!!f.enabled} onChange={set('enabled')} data-pay-enabled="1" /> <span>{t('admin.pay.enabled')}</span></label>
+          <Field label={t('admin.pay.bank')} error={errors.bank}><input value={f.bank} onChange={set('bank')} placeholder="MBANK" maxLength={40} /></Field>
+          <Field label={t('admin.pay.name')} error={errors.name} hint={t('admin.pay.nameHint')}><input value={f.name} onChange={set('name')} maxLength={60} /></Field>
+          <Field label={t('admin.pay.phone')} error={errors.phone}><input value={f.phone} onChange={set('phone')} type="tel" inputMode="tel" placeholder="+996 700 123 456" maxLength={25} /></Field>
+          <Field label={t('admin.pay.link')} error={errors.link} hint={t('admin.pay.linkHint')}><textarea rows="3" value={f.link} onChange={set('link')} placeholder="https://pay.payqr.kg/qr/#…" spellCheck="false" autoCapitalize="off" maxLength={600} /></Field>
+          <button className="btn" disabled={busy}>{busy ? t('common.wait') : t('admin.pay.save')}</button>
+        </div>
+        <aside className="pay-admin-preview">
+          <small className="muted">{t('admin.pay.preview')}</small>
+          {f.qrSvg ? <div className="pay-qr-img" role="img" aria-label="QR" dangerouslySetInnerHTML={{ __html: f.qrSvg }} /> : <div className="pay-qr-empty muted small">{t('admin.pay.noQr')}</div>}
+          <strong>{f.name || '—'}</strong>
+          <span className="muted small">{f.bank || '—'} · {f.phone || '—'}</span>
+          <span className={`status ${f.enabled ? 'status-delivered' : 'status-cancelled'}`}>{f.enabled ? t('admin.pay.on') : t('admin.pay.off')}</span>
+        </aside>
+      </form>
     </>
   );
 }

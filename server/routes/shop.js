@@ -8,7 +8,7 @@ const { orderPublic } = require('./account');
 
 const PHONE_RE = /^\+?[0-9\s()-]{9,20}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-const PAYMENT_METHODS = ['cash', 'card_courier', 'online'];
+const PAYMENT_METHODS = ['cash', 'card_courier', 'online', 'transfer'];
 
 function orderNumber() {
   const d = new Date();
@@ -104,6 +104,8 @@ module.exports = (r) => {
     if (!PAYMENT_METHODS.includes(f.payment)) errors.paymentMethod = 'REQUIRED';
     if (Object.keys(errors).length) fail(422, 'VALIDATION_ERROR', errors);
     if (f.payment === 'online' && !payments.isOnlineAvailable()) fail(422, 'PAYMENT_NOT_CONFIGURED', { paymentMethod: 'PAYMENT_NOT_CONFIGURED' });
+    // перевод по QR — только пока продавец включил его в разделе «Оплата»
+    if (f.payment === 'transfer' && !S.payTransfer().enabled) fail(422, 'TRANSFER_NOT_CONFIGURED', { paymentMethod: 'TRANSFER_NOT_CONFIGURED' });
 
     const cartRow = db.prepare('SELECT * FROM carts WHERE id=?').get(cartId);
     const userId = ctx.user ? ctx.user.id : cartRow.user_id || null;
@@ -118,7 +120,8 @@ module.exports = (r) => {
       }
       const number = orderNumber();
       const viewKey = randomToken(12);
-      const payStatus = f.payment === 'online' ? 'awaiting_payment' : 'pay_on_delivery';
+      // перевод: заказ ждёт, пока продавец сам не увидит деньги в банке и не подтвердит оплату
+      const payStatus = f.payment === 'online' ? 'awaiting_payment' : f.payment === 'transfer' ? 'awaiting_transfer' : 'pay_on_delivery';
       const o = db.prepare(`INSERT INTO orders (number, view_key, user_id, name, phone, email, city, address, comment, payment_method, payment_status,
         subtotal, discount, delivery, total, promo_code, lang, source) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
         .run(number, viewKey, userId, f.name, f.phone, f.email, f.city, f.address, f.comment, f.payment, payStatus,

@@ -14,12 +14,12 @@ for (const f of walk(path.join(root, 'client/src')).filter((f) => f.endsWith('.j
 }
 const dyn = {
   'account.': ['profile', 'orders', 'favorites', 'addresses', 'tryons'],
-  'admin.': ['dashboard', 'products', 'brands', 'categories', 'orders', 'promos', 'photos'],
+  'admin.': ['dashboard', 'products', 'brands', 'categories', 'orders', 'payment', 'promos', 'photos'],
   'admin.stat.': ['revenue', 'orders', 'newOrders', 'products', 'brands', 'users', 'qrSessions', 'tryons'],
   'cam.': ['INSECURE', 'NO_CAMERA_API', 'DENIED', 'NOT_FOUND', 'BUSY', 'CAMERA_FAILED', 'MODEL_NETWORK', 'MODEL_FAILED', 'INSECURE.help', 'NO_CAMERA_API.help', 'DENIED.help', 'NOT_FOUND.help', 'BUSY.help', 'CAMERA_FAILED.help'],
   'hint.': ['NO_BODY', 'SHOULDERS', 'STEP_BACK', 'FULL_BODY', 'FEET', 'FACE'],
   'gender.': ['men', 'women', 'unisex'], 'lang.': ['ru', 'ky', 'en'], 'photo.match.': ['exact', 'brand', 'similar'],
-  'pay.': ['cash', 'card_courier', 'online'], 'paystatus.': ['pay_on_delivery', 'paid', 'awaiting_payment'],
+  'pay.': ['cash', 'card_courier', 'online', 'transfer'], 'paystatus.': ['pay_on_delivery', 'paid', 'awaiting_payment', 'awaiting_transfer'],
   'promo.': ['percent', 'fixed', 'shipping'], 'status.': ['new', 'confirmed', 'shipped', 'delivered', 'cancelled'],
   'qr.ev.': ['connected', 'camera_on', 'camera_error', 'tracking', 'product', 'color', 'size', 'added_to_cart', 'ai_started', 'ai_done', 'checkout'],
   'tryon.s': ['1', '2', '3', '4'], 'vton.stage.': ['ok', 'wait', 'unk', 'bad'],
@@ -31,7 +31,7 @@ const serverCodes = new Set();
 for (const f of walk(path.join(root, 'server'))) for (const m of fs.readFileSync(f, 'utf8').matchAll(/fail\(\d+, '([A-Z_]+)'|\b([A-Z_]{4,})'(?=[,}])/g)) if (m[1]) serverCodes.add(m[1]);
 for (const f of walk(path.join(root, 'server'))) for (const m of fs.readFileSync(f, 'utf8').matchAll(/:\s*'([A-Z][A-Z_]{3,})'/g)) serverCodes.add(m[1]);
 ['AI_NOT_CONFIGURED', 'AI_PROVIDER_ERROR', 'AI_GENERATION_FAILED', 'AI_TIMEOUT', 'AI_BILLING', 'NETWORK_ERROR', 'CSRF_CHECK_FAILED', 'PAYLOAD_TOO_LARGE', 'BAD_JSON'].forEach((c) => serverCodes.add(c));
-const ignore = new Set(['ERROR', 'SAMEORIGIN', 'NULL', 'POST', 'PUMA', 'UNIQLO', 'FREESHIP']);
+const ignore = new Set(['ERROR', 'SAMEORIGIN', 'NULL', 'POST', 'PUMA', 'UNIQLO', 'FREESHIP', 'MBANK']);
 serverCodes.forEach((c) => { if (!ignore.has(c)) used.add(`err.${c}`); });
 for (const k of used) if (!(k in ru)) { console.log(`unknown key used: ${k}`); errors++; }
 console.log(`keys: ${all.size}, used: ${used.size}, errors: ${errors}`);

@@ -147,7 +147,7 @@ export function CheckoutPage() {
       await refreshCart();
       navigate(`/order/${r.number}?k=${r.viewKey}`);
     } catch (e2) {
-      if (e2.code === 'VALIDATION_ERROR' || e2.code === 'PAYMENT_NOT_CONFIGURED') setErrors(e2.details || {});
+      if (e2.code === 'VALIDATION_ERROR' || e2.code === 'PAYMENT_NOT_CONFIGURED' || e2.code === 'TRANSFER_NOT_CONFIGURED') setErrors(e2.details || {});
       setFormErr(errText(e2));
       await refreshCart();
     } finally { setBusy(false); }
@@ -157,6 +157,13 @@ export function CheckoutPage() {
     return <div className="container page"><Empty title={t('cart.empty')} action={<Link to="/catalog" className="btn">{t('home.toCatalog')}</Link>} /></div>;
   }
   const online = meta?.features?.onlinePayment;
+  // перевод по QR — только когда продавец включил его и указал реквизиты в админке
+  const pay = meta?.transfer || null;
+  const payOptions = [
+    ['cash', t('pay.cash'), t('pay.cashText')], ['card_courier', t('pay.card_courier'), t('pay.cardText')],
+    ...(pay ? [['transfer', t('pay.transferVia', { bank: pay.bank }), t('pay.transferText')]] : []),
+    ['online', t('pay.online'), online ? t('pay.onlineText') : t('pay.onlineOff')],
+  ];
   return (
     <div className="container page">
       <Breadcrumbs items={[{ to: '/', label: t('nav.home') }, { to: '/cart', label: t('cart.title') }, { label: t('checkout.title') }]} />
@@ -194,7 +201,7 @@ export function CheckoutPage() {
           <section>
             <h3><span className="step-num">3</span>{t('checkout.payment')}</h3>
             <div className="pay-options">
-              {[['cash', t('pay.cash'), t('pay.cashText')], ['card_courier', t('pay.card_courier'), t('pay.cardText')], ['online', t('pay.online'), online ? t('pay.onlineText') : t('pay.onlineOff')]].map(([v, l, d]) => (
+              {payOptions.map(([v, l, d]) => (
                 <label key={v} className={`pay-opt ${f.paymentMethod === v ? 'active' : ''} ${v === 'online' && !online ? 'disabled' : ''}`}>
                   <input type="radio" name="pay" value={v} checked={f.paymentMethod === v} disabled={v === 'online' && !online} onChange={set('paymentMethod')} />
                   <span><strong>{l}</strong><small>{d}</small></span>
@@ -213,7 +220,7 @@ export function CheckoutPage() {
             </div>
             {formErr && <div className="alert alert-error">{formErr}</div>}
             <button className="btn btn-block" disabled={busy}>{busy ? t('common.wait') : t('checkout.confirm')}</button>
-            <p className="muted small center"><IconShield size={14} /> {t('checkout.noPrepay')}</p>
+            <p className="muted small center"><IconShield size={14} /> {f.paymentMethod === 'transfer' ? t('checkout.transferNote') : t('checkout.noPrepay')}</p>
           </Summary>
         </aside>
       </form>
@@ -232,8 +239,53 @@ export function OrderItems({ items }) {
   );
 }
 
+/**
+ * Оплата переводом по QR. Сайт деньги не принимает: покупатель сам переводит сумму в приложении банка
+ * (по QR, по ссылке из QR или по номеру), а «оплачен» ставит продавец, когда увидит перевод.
+ */
+function TransferPay({ order, pay, demo }) {
+  const { t, fmt, toast } = useApp();
+  const copy = async (text) => {
+    try { await navigator.clipboard.writeText(text); toast(t('transfer.copied'), 'ok'); } catch { toast(text); }
+  };
+  const Line = ({ label, value, sub, copyText }) => (
+    <div className="pay-line">
+      <small>{label}</small>
+      <span><strong>{value}</strong>{sub && <span className="muted small"> · {sub}</span>}</span>
+      {copyText && <button type="button" className="chip" onClick={() => copy(copyText)}>{t('transfer.copy')}</button>}
+    </div>
+  );
+  return (
+    <section className="pay-card" data-pay="transfer">
+      <h2>{t('transfer.title')}</h2>
+      {demo && <p className="alert pay-demo" data-pay-demo="1">{t('transfer.demo')}</p>}
+      <div className="pay-grid">
+        {pay.qrSvg && (
+          <div className="pay-qr">
+            <div className="pay-qr-img" role="img" aria-label={t('transfer.qrAlt', { bank: pay.bank })} dangerouslySetInnerHTML={{ __html: pay.qrSvg }} />
+            <small className="muted">{t('transfer.scan')}</small>
+          </div>
+        )}
+        <div className="pay-info">
+          <Line label={t('transfer.amount')} value={<span className="pay-sum">{fmt(order.total)}</span>} copyText={String(order.total)} />
+          <Line label={t('transfer.to')} value={pay.name} sub={pay.bank} />
+          <Line label={t('transfer.phone')} value={pay.phone} copyText={pay.phone.replace(/[^\d+]/g, '')} />
+          <Line label={t('transfer.comment')} value={order.number} copyText={order.number} />
+          {pay.link && <a className="btn btn-block" href={pay.link} target="_blank" rel="noopener noreferrer" data-pay-link="1">{t('transfer.open')}</a>}
+        </div>
+      </div>
+      <ol className="pay-steps">
+        <li>{pay.qrSvg ? t('transfer.step1') : t('transfer.step1phone', { bank: pay.bank })}</li>
+        <li>{t('transfer.step2', { sum: fmt(order.total) })}</li>
+        <li>{t('transfer.step3', { n: order.number })}</li>
+      </ol>
+      <p className="muted small">{t('transfer.manual')}</p>
+    </section>
+  );
+}
+
 export function OrderPage({ params }) {
-  const { t, fmt, lang, errText } = useApp();
+  const { t, fmt, lang, errText, meta } = useApp();
   const { query } = useLocation();
   const [o, setO] = useState(null);
   const [err, setErr] = useState(null);
@@ -246,6 +298,8 @@ export function OrderPage({ params }) {
       <span className="eyebrow">{t('order.thanks')}</span>
       <h1>{t('order.number')} <span className="order-no">{o.number}</span></h1>
       <p className="muted">{t('order.text')}</p>
+      {o.paymentMethod === 'transfer' && o.paymentStatus === 'awaiting_transfer' && o.status !== 'cancelled' && meta?.transfer && <TransferPay order={o} pay={meta.transfer} demo={!!meta.features?.demo} />}
+      {o.paymentMethod === 'transfer' && o.paymentStatus === 'paid' && <p className="alert pay-ok" data-pay="paid">{t('transfer.paid')}</p>}
       <div className="order-card">
         <div className="order-meta">
           <div><small>{t('order.status')}</small><strong>{t(`status.${o.status}`)}</strong></div>
