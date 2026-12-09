@@ -3,7 +3,8 @@
 //  1) фото под размер места: миниатюры и карточки не грузятся как фото 900 px; запасные варианты фото работают;
 //  2) на страницах со списками нет бесконечных анимаций, первый экран замирает, когда его пролистали,
 //     а фото слайдов грузятся по очереди;
-//  3) камера: если кадров мало (медленный телефон), включается «экономный режим» и кадров становится больше;
+//  3) камера: если телефон не успевает за камерой, тяжёлые расчёты расходятся по разным кадрам (ступени скорости),
+//     кадров становится больше, ступень запоминается; если редко снимает сама камера — качество не снижается;
 //  4) сохранённые примерки не ломают хранилище браузера (копия уменьшается, старые вытесняются).
 // Запуск: node scripts/build-demo.mjs && node tests/perf.mjs
 import { createRequire } from 'module';
@@ -20,7 +21,7 @@ let passed = 0, failed = 0;
 const ok = (c, msg) => { if (c) { passed++; console.log('  ✓', msg); } else { failed++; console.log('  ✗', msg); } };
 const PHOTO = fs.readFileSync(path.resolve('tests/fixtures/vton-result.jpg'));
 
-// нейросети позы и одежды заменены готовыми ответами; slow — «медленный телефон»: поза считается 70 мс
+// нейросети позы и одежды заменены готовыми ответами
 const FAKES = () => {
   const vis = (pts) => { const lm = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, z: 0, visibility: 0.02 })); for (const [i, x, y] of pts) lm[i] = { x, y, z: 0, visibility: 0.99 }; return lm; };
   const POSE = vis([[0, 0.5, 0.195], [7, 0.56, 0.19], [8, 0.44, 0.19], [11, 0.70, 0.322], [12, 0.30, 0.322], [13, 0.74, 0.508], [14, 0.26, 0.508], [15, 0.753, 0.664], [16, 0.247, 0.664], [23, 0.60, 0.64], [24, 0.40, 0.64], [25, 0.6, 0.8], [26, 0.4, 0.8], [27, 0.6, 0.95], [28, 0.4, 0.95]]);
@@ -173,29 +174,176 @@ const oddText = (await o.textContent('.cam-status').catch(() => '')).replace(/\s
 ok(oddFps >= 20 && /Фигура распознана/.test(oddText), `«время видео» стоит на месте → примерка всё равно идёт: ${oddFps} раз в секунду, фигура распознана`);
 await odd.close();
 
-console.log('\n▸ Камера на медленном телефоне');
+console.log('\n▸ Телефон не успевает за камерой');
+// «Нейросети» с ценой, как на настоящем телефоне: поза 18 мс, чтение силуэта 6 мс, нейросеть одежды 20 мс.
+// Если считать всё в одном кадре, выходит вдвое меньше кадров, чем даёт камера. Человек в кадре плавно ходит влево-вправо.
+const COSTLY = (cost) => {
+  const burn = (ms) => { if (!ms) return; const t = performance.now(); while (performance.now() - t < ms) { /* считаем */ } };
+  const vis = (pts) => { const lm = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, z: 0, visibility: 0.02 })); for (const [i, x, y] of pts) lm[i] = { x, y, z: 0, visibility: 0.99 }; return lm; };
+  const base = [[0, 0.5, 0.2], [7, 0.54, 0.19], [8, 0.46, 0.19], [11, 0.62, 0.40], [12, 0.38, 0.40], [13, 0.66, 0.60], [14, 0.34, 0.60], [15, 0.67, 0.78], [16, 0.33, 0.78], [23, 0.57, 0.80], [24, 0.43, 0.80]];
+  window.__truth = (t) => 0.62 + Math.sin(t / 900) * 0.08; // где на самом деле левое плечо в момент t
+  window.__cost = { pose: 0, mask: 0, seg: 0 };
+  let W = 0, H = 0, arr = null;
+  window.__NOIR_TEST_LANDMARKER = {
+    detectForVideo(frame) {
+      const t = performance.now();
+      window.__cost.pose++; burn(cost.pose);
+      const w = frame.width || frame.videoWidth, h = frame.height || frame.videoHeight, dx = window.__still ? 0 : Math.sin(t / 900) * 0.08;
+      if (w !== W || h !== H) { W = w; H = h; arr = new Float32Array(w * h).fill(1); }
+      const mask = { width: w, height: h, getAsFloat32Array() { window.__cost.mask++; burn(cost.mask); return arr; }, close() {} };
+      return { landmarks: [vis(base.map(([i, x, y]) => [i, x + dx, y]))], segmentationMasks: [mask] };
+    },
+  };
+  const segOut = (c) => { window.__cost.seg++; burn(cost.seg); const w = c.width || c.videoWidth, h = c.height || c.videoHeight; return { categoryMask: { width: w, height: h, getAsUint8Array: () => new Uint8Array(w * h).fill(4), close() {} } }; };
+  window.__NOIR_TEST_SEGMENTER = { segment(c, cb) { const r = segOut(c); if (cb) cb(r); return r; }, segmentForVideo(c, ts, cb) { const r = segOut(c); if (cb) cb(r); return r; } };
+  window.__NOIR_TEST_GOVERNOR = true;
+  window.__NOIR_TEST_ENGINE = (e) => { window.__eng = e; };
+  // подставная камера Chromium называет себя «20 кадров в секунду», хотя даёт 30 — как настоящая камера телефона
+  try { const gs = MediaStreamTrack.prototype.getSettings; MediaStreamTrack.prototype.getSettings = function getSettings() { return { ...gs.call(this), frameRate: 30 }; }; } catch { /* нет камеры */ }
+};
 const slow = await browser.newContext(phone);
 await slow.addInitScript(FAKES);
-await slow.addInitScript(() => { window.__slowPose = 70; window.__NOIR_TEST_GOVERNOR = true; });
+await slow.addInitScript(COSTLY, { pose: 18, mask: 6, seg: 20 });
 await slow.route(/^https?:\/\//, (r) => (new URL(r.request().url()).hostname === 'images.pexels.com' ? r.fulfill({ status: 200, contentType: 'image/jpeg', headers: { 'access-control-allow-origin': '*' }, body: PHOTO }) : r.abort()));
 const c = await slow.newPage();
 c.on('pageerror', (e) => errors.push(e.message));
+const fpsOf = async (pg) => Number((/(\d+)\s*FPS/.exec(await pg.textContent('.cam-status').catch(() => '')) || [])[1] || 0);
+const levelOf = async (pg) => Number(await pg.getAttribute('.cam-status', 'data-level').catch(() => 0)) || 0;
+const avgFps = async (pg, n = 3) => { let sum = 0; for (let i = 0; i < n; i++) { await pg.waitForTimeout(1050); sum += await fpsOf(pg); } return sum / n; };
+const rates = async (pg, ms) => { const a = await pg.evaluate(() => ({ ...window.__cost })); await pg.waitForTimeout(ms); const b = await pg.evaluate(() => ({ ...window.__cost })); const k = 1000 / ms; return { pose: (b.pose - a.pose) * k, mask: (b.mask - a.mask) * k, seg: (b.seg - a.seg) * k }; };
 await c.goto(`${PAGE}#/m/${tok}/tryon`);
 await c.waitForSelector('.cam-status', { timeout: 15000 });
-const fpsNow = async () => Number((/(\d+)\s*FPS/.exec(await c.textContent('.cam-status').catch(() => '')) || [])[1] || 0);
-const rate = async (ms) => { const a = await c.evaluate(() => window.__poseCalls); await c.waitForTimeout(ms); return ((await c.evaluate(() => window.__poseCalls)) - a) / (ms / 1000); };
-await c.waitForFunction(() => /\d+\s*FPS/.test((document.querySelector('.cam-status') || {}).textContent || ''), null, { timeout: 15000 }).catch(() => {});
-const fps0 = await fpsNow();
-const lite = await c.waitForSelector('.cam-status [data-lite]', { timeout: 20000 }).then(() => true).catch(() => false);
-await c.waitForFunction(() => Number((document.querySelector('.cam-status [data-lite]') || { dataset: {} }).dataset.lite) >= 2, null, { timeout: 15000 }).catch(() => {});
-await c.waitForTimeout(3200);
-const level = Number(await c.getAttribute('.cam-status [data-lite]', 'data-lite').catch(() => 0));
-const fps1 = await fpsNow();
-const poseRate = await rate(2000);
-const statusText = (await c.textContent('.cam-status').catch(() => '')).replace(/\s+/g, ' ').trim();
-ok(lite && /экономный режим/.test(statusText), `мало кадров (${fps0} в секунду) → сайт сам включил «экономный режим» (в строке состояния: «${statusText.slice(0, 70)}»)`);
-ok(level >= 2 && fps1 >= fps0 * 1.3 && poseRate < fps1 * 0.75, `экономный режим: поза считается через кадр (${poseRate.toFixed(0)} раз в секунду), кадров стало ${fps1} вместо ${fps0}`);
+await c.waitForFunction(() => /Фигура распознана/.test((document.querySelector('.cam-status') || {}).textContent || '') && /\d+\s*FPS/.test(document.querySelector('.cam-status').textContent), null, { timeout: 15000 }).catch(() => {});
+const fps0 = await fpsOf(c);
+const lv0 = await levelOf(c);
+const stepped = await c.waitForFunction(() => Number(document.querySelector('.cam-status').dataset.level) >= 2, null, { timeout: 20000 }).then(() => true).catch(() => false);
+await c.waitForTimeout(4200); // регулятор может дойти до третьей ступени
+const level = await levelOf(c);
+const fps1 = await avgFps(c, 3);
+const r1 = await rates(c, 2000);
+ok(lv0 === 0 && fps0 > 0 && fps0 <= 19, `всё в одном кадре: обработано ${fps0} кадров в секунду из 30, которые даёт камера`);
+ok(stepped && level >= 2 && fps1 >= fps0 * 1.4, `сайт сам разнёс расчёты по разным кадрам (ступень ${level}): кадров стало ${fps1.toFixed(0)} вместо ${fps0}`);
+ok(r1.pose < fps1 * 0.75 && r1.mask <= r1.pose * 0.8 && r1.seg <= 7, `в секунду: поза ${r1.pose.toFixed(0)} раз, чтение силуэта ${r1.mask.toFixed(0)}, нейросеть одежды ${r1.seg.toFixed(0)} — а кадров нарисовано ${fps1.toFixed(0)}`);
+// между расчётами позы точки тела продолжают движение: вещь не «прилипает» к месту на пропущенных кадрах
+const motion = await c.evaluate(() => new Promise((res) => {
+  const e = window.__eng, rows = [];
+  const draw = e.drawGarment.bind(e);
+  e.drawGarment = (P, g) => { const t = performance.now(); rows.push({ fresh: e.cur === e.smooth, cur: Math.abs(e.cur[11].x - window.__truth(t)), stale: Math.abs(e.smooth[11].x - window.__truth(t)) }); return draw(P, g); };
+  setTimeout(() => { e.drawGarment = draw; const between = rows.filter((r) => !r.fresh); const avg = (k) => between.reduce((s, r) => s + r[k], 0) / Math.max(1, between.length); res({ n: rows.length, between: between.length, cur: avg('cur'), stale: avg('stale') }); }, 4000);
+}));
+ok(motion.between > motion.n * 0.4 && motion.cur < motion.stale * 0.9, `кадры между расчётами позы (${motion.between} из ${motion.n}): точки тела идут дальше с прежней скоростью — ошибка положения плеча ${(motion.cur * 100).toFixed(2)}% кадра вместо ${(motion.stale * 100).toFixed(2)}%`);
+await c.click('.cam-status');
+await c.waitForSelector('.cam-diag-perf', { timeout: 4000 }).catch(() => {});
+await c.waitForTimeout(1100);
+const perfText = ((await c.textContent('.cam-diag-perf').catch(() => '')) || '').replace(/\s+/g, ' ').trim();
+ok(/Камера 30 к\/с · обработано \d+ · ступень [234]/.test(perfText) && /Кадр \d+ мс: поза \d+ мс ×\d+ · силуэт \d+ ×\d+ · одежда \d+ ×\d+ · вещь \d+/.test(perfText), `в диагностике видно, на что уходит время: «${perfText.slice(0, 110)}»`);
+const savedLevel = await c.evaluate(() => Number(localStorage.getItem('noir_fit_level')));
+await c.goto('about:blank');
+await c.goto(`${PAGE}#/m/${tok}/tryon`);
+await c.waitForSelector('.cam-status', { timeout: 15000 });
+await c.waitForFunction(() => /Фигура распознана/.test((document.querySelector('.cam-status') || {}).textContent || '') && /\d+\s*FPS/.test(document.querySelector('.cam-status').textContent), null, { timeout: 15000 }).catch(() => {});
+await c.waitForTimeout(2300);
+const again1 = { level: await levelOf(c), fps: await fpsOf(c) };
+ok(savedLevel >= 2 && again1.level >= 2 && again1.fps >= fps0 * 1.3, `ступень запомнена для устройства (${savedLevel}): при следующем открытии камеры примерка сразу идёт быстро — ${again1.fps} кадров в секунду без разгона`);
+// посадку «по фигуре» выключили: вещь просто накладывается по точкам тела — силуэт и нейросеть одежды больше не нужны
+await c.click('.cam-toggles button:nth-child(1)');
+await c.waitForFunction(() => Number(document.querySelector('.cam-status').dataset.level) === 0, null, { timeout: 5000 }).catch(() => {});
+await c.waitForTimeout(1500);
+const rOff = await rates(c, 2000);
+const off1 = { fps: await fpsOf(c), level: await levelOf(c), saved: await c.evaluate(() => Number(localStorage.getItem('noir_fit_level'))) };
+ok(rOff.mask === 0 && rOff.seg === 0 && off1.level === 0 && rOff.pose >= off1.fps * 0.85 && off1.fps >= 25 && off1.saved === 3, `без посадки по фигуре силуэт и нейросеть одежды не считаются (${rOff.mask.toFixed(0)} и ${rOff.seg.toFixed(0)} раз в секунду), ступень такой примерки — ${off1.level}: поза в каждом кадре, ${off1.fps} кадров в секунду; для посадки по фигуре по-прежнему помнится ступень ${off1.saved}`);
+await c.click('.cam-toggles button:nth-child(1)');
+const back = await c.waitForFunction(() => Number(document.querySelector('.cam-status').dataset.level) >= 2, null, { timeout: 5000 }).then(() => true).catch(() => false);
+await c.waitForTimeout(2200);
+const rOn = await rates(c, 2000);
+const on1 = { fps: await fpsOf(c), level: await levelOf(c) };
+ok(back && rOn.seg >= 2 && rOn.mask >= 2 && on1.fps >= fps0 * 1.3, `посадку включили снова: ступень ${on1.level} вернулась сразу, без нового подбора — ${on1.fps} кадров в секунду, силуэт и нейросеть одежды снова работают`);
 await slow.close();
+
+// Режим энергосбережения: экран зовёт страницу 30 раз в секунду, и опоздавший кадр уже нельзя «догнать» следующим тактом.
+// На ступени 4 вещь в тяжёлых кадрах не перерисовывается (берётся прошлый рисунок, сдвинутый за плечами) — кадры укладываются в такт.
+const ecoPage = async (init, costs, level) => {
+  const x = await browser.newContext(phone);
+  await x.addInitScript(FAKES);
+  await x.addInitScript(COSTLY, costs);
+  if (init) await x.addInitScript(init);
+  if (level) await x.addInitScript((lv) => { try { localStorage.setItem('noir_fit_level', String(lv)); } catch { /* ignore */ } }, level);
+  await x.route(/^https?:\/\//, (r) => (new URL(r.request().url()).hostname === 'images.pexels.com' ? r.fulfill({ status: 200, contentType: 'image/jpeg', headers: { 'access-control-allow-origin': '*' }, body: PHOTO }) : r.abort()));
+  const pg = await x.newPage();
+  pg.on('pageerror', (e) => errors.push(e.message));
+  await pg.goto(`${PAGE}#/m/${tok}/tryon`);
+  await pg.waitForSelector('.cam-status', { timeout: 15000 });
+  await pg.waitForFunction(() => /Фигура распознана/.test((document.querySelector('.cam-status') || {}).textContent || ''), null, { timeout: 15000 }).catch(() => {});
+  return { x, pg };
+};
+// сколько раз в секунду вещь рисуется заново и сколько кадров обработано
+const redraws = (pg, ms) => pg.evaluate((t) => new Promise((res) => {
+  const e = window.__eng, draw = e.drawGarment.bind(e); let n = 0; const t0 = e.tick;
+  e.drawGarment = (P, g) => { n++; return draw(P, g); };
+  setTimeout(() => { e.drawGarment = draw; res({ draws: (n * 1000) / t, frames: ((e.tick - t0) * 1000) / t }); }, t);
+}), ms);
+const eco = await ecoPage(() => { const raf = window.requestAnimationFrame.bind(window); window.requestAnimationFrame = (cb) => raf(() => raf(cb)); }, { pose: 18, mask: 6, seg: 20 }, 0);
+const eco0 = await fpsOf(eco.pg);
+const ecoTop = await eco.pg.waitForFunction(() => Number(document.querySelector('.cam-status').dataset.level) === 4, null, { timeout: 30000 }).then(() => true).catch(() => false);
+await eco.pg.waitForTimeout(2200);
+const eco1 = await avgFps(eco.pg, 3);
+const ecoDraw = await redraws(eco.pg, 2000);
+ok(ecoTop && eco1 >= 23 && eco1 >= eco0 * 1.5 && ecoDraw.draws < ecoDraw.frames * 0.75, `экран обновляется 30 раз в секунду (энергосбережение): ступень 4, вещь рисуется заново ${ecoDraw.draws.toFixed(0)} раз в секунду из ${ecoDraw.frames.toFixed(0)} кадров, остальные — прошлый рисунок со сдвигом; кадров ${eco1.toFixed(0)} вместо ${eco0}`);
+await eco.x.close();
+// Рисунок вещи на ступени 4 тот же, что на ступени 3. Человек стоит на месте; ступени переключаются по очереди на одной
+// странице (по картинке подставной камеры ходит светлое пятно и меняет свет на вещи — так оно мешает обеим одинаково).
+const s4 = await ecoPage(() => { window.__still = true; }, { pose: 0, mask: 0, seg: 0 }, 4);
+await s4.pg.waitForTimeout(2200);
+const setLevel = (lv) => s4.pg.evaluate((n) => { const e = window.__eng; e.q.level = n; e.q.by[e.q.key] = n; e.q.low = 0; e.q.high = 0; e.applyQuality(); }, lv);
+const sample = () => s4.pg.evaluate(() => {
+  const c = document.querySelector('canvas.cam-canvas'), w = 60, h = 60;
+  const d = c.getContext('2d').getImageData(Math.round(c.width / 2 - w / 2), Math.round(c.height * 0.55), w, h).data;
+  let r = 0, g = 0, b = 0; for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; }
+  const n = d.length / 4; return [r / n, g / n, b / n];
+});
+const seen = { 3: [], 4: [] };
+for (let i = 0; i < 14; i++) { const lv = i % 2 ? 3 : 4; await setLevel(lv); await s4.pg.waitForTimeout(260); seen[lv].push(await sample()); }
+const midOf = (rows) => [0, 1, 2].map((i) => rows.map((x) => x[i]).sort((a, b) => a - b)[Math.floor(rows.length / 2)]);
+const m3 = midOf(seen[3]), m4 = midOf(seen[4]);
+const pdiff = Math.max(...m3.map((v, i) => Math.abs(v - m4[i])));
+await setLevel(3); await s4.pg.waitForTimeout(300); const d3 = await redraws(s4.pg, 1500);
+await setLevel(4); await s4.pg.waitForTimeout(300); const d4 = await redraws(s4.pg, 1500);
+ok(m4[0] > 120 && pdiff < 6 && d3.draws >= d3.frames * 0.9 && d4.draws <= d4.frames * 0.7, `картинка на ступени 4 та же, что на ступени 3 (цвет середины вещи отличается на ${pdiff.toFixed(1)} из 255), хотя вещь рисуется заново ${d4.draws.toFixed(0)} раз в секунду вместо ${d3.draws.toFixed(0)}`);
+await s4.x.close();
+
+// камера сама даёт мало кадров (в темноте телефоны снимают реже): это не наша задержка, качество не снижается
+const DIM = () => { Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', { get() { return Math.floor(performance.now() / 66.7) * 0.0667; }, set() {}, configurable: true }); };
+const dimPage = async (level) => {
+  const x = await browser.newContext(phone);
+  await x.addInitScript(FAKES);
+  await x.addInitScript(COSTLY, { pose: 2, mask: 0, seg: 2 });
+  await x.addInitScript(DIM);
+  if (level) await x.addInitScript((lv) => { try { localStorage.setItem('noir_fit_level', String(lv)); } catch { /* ignore */ } }, level);
+  await x.route(/^https?:\/\//, (r) => (new URL(r.request().url()).hostname === 'images.pexels.com' ? r.fulfill({ status: 200, contentType: 'image/jpeg', headers: { 'access-control-allow-origin': '*' }, body: PHOTO }) : r.abort()));
+  const pg = await x.newPage();
+  pg.on('pageerror', (e) => errors.push(e.message));
+  await pg.goto(`${PAGE}#/m/${tok}/tryon`);
+  await pg.waitForSelector('.cam-status', { timeout: 15000 });
+  await pg.waitForFunction(() => /Фигура распознана/.test((document.querySelector('.cam-status') || {}).textContent || ''), null, { timeout: 15000 }).catch(() => {});
+  return { x, pg };
+};
+const dimA = await dimPage(0);
+await dimA.pg.waitForTimeout(8500);
+const dimNow = { fps: await fpsOf(dimA.pg), level: await levelOf(dimA.pg) };
+await dimA.pg.click('.cam-status');
+await dimA.pg.waitForSelector('.cam-diag[data-dim="1"]', { timeout: 6000 }).catch(() => {});
+const dimText = ((await dimA.pg.textContent('.cam-diag-perf').catch(() => '')) || '').replace(/\s+/g, ' ');
+ok(dimNow.fps >= 11 && dimNow.fps <= 17 && dimNow.level === 0 && /камера снимает реже обычного/.test(dimText), `камера даёт 15 кадров в секунду, расчёты успевают → обработано ${dimNow.fps}, ступень не снижена (${dimNow.level}), в диагностике сказано, что реже снимает сама камера`);
+await dimA.x.close();
+// на этом телефоне раньше была выбрана ступень 2 (поза через кадр), а сейчас камера снимает редко:
+// времени между кадрами хватает на всё, поэтому поза снова считается в каждом кадре и нейросеть одежды не простаивает
+const dimB = await dimPage(2);
+await dimB.pg.waitForTimeout(5200);
+const rB = await rates(dimB.pg, 3000);
+const dimB1 = { fps: await fpsOf(dimB.pg), level: await levelOf(dimB.pg), saved: await dimB.pg.evaluate(() => Number(localStorage.getItem('noir_fit_level'))) };
+ok(dimB1.level === 2 && rB.pose >= dimB1.fps * 0.85 && rB.pose >= 11 && rB.seg >= 3, `ступень 2 и редкие кадры камеры: поза считается в каждом кадре (${rB.pose.toFixed(0)} раз в секунду при ${dimB1.fps} кадрах), нейросеть одежды — ${rB.seg.toFixed(0)} раз`);
+ok(dimB1.saved === 2, `запомненная ступень при этом не меняется (${dimB1.saved}): она относится к обычной работе камеры`);
+await dimB.x.close();
 
 console.log('\n▸ Сохранённые примерки и хранилище браузера');
 shop.mode = 'ok';

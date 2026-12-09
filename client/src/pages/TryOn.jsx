@@ -215,10 +215,12 @@ function CamDiag({ engineRef }) {
     return () => clearInterval(id);
   }, [engineRef]);
   if (!d) return null;
+  const f = d.perf, ms = (x) => Math.round(x || 0);
   return (
-    <div className="cam-diag" data-diag={`${d.delegate}|${d.direct ? 'video' : 'copy'}|${d.calls}|${d.hits}|${d.errs}`}>
+    <div className="cam-diag" data-diag={`${d.delegate}|${d.direct ? 'video' : 'copy'}|${d.calls}|${d.hits}|${d.errs}`} data-level={d.level} data-dim={d.dim ? 1 : 0} data-perf={f ? `${ms(f.frame)}|${ms(f.pose)}|${ms(f.mask)}|${ms(f.seg)}|${ms(f.draw)}|${d.cam}|${d.fps}` : ''}>
       {t('m.diag', { mp: d.mp || '—', dev: d.delegate || '—', inp: d.input, calls: d.calls, hits: d.hits, errs: d.errs })}
-      {d.direct ? ` · ${t('m.diag.direct')}` : ''}{d.clock === 'stuck' ? ` · ${t('m.diag.clock')}` : ''}{d.level ? ` · ${t('m.lite')} ${d.level}` : ''}{d.err ? ` · ${d.err}` : ''}{d.crashes ? ` · ${t('m.diag.crash', { n: d.crashes })}: ${d.crash}` : ''}
+      {d.direct ? ` · ${t('m.diag.direct')}` : ''}{d.clock === 'stuck' ? ` · ${t('m.diag.clock')}` : ''}{d.err ? ` · ${d.err}` : ''}{d.crashes ? ` · ${t('m.diag.crash', { n: d.crashes })}: ${d.crash}` : ''}
+      {f ? <span className="cam-diag-perf">{t('m.diag.perf', { cam: d.cam, fps: d.fps, lv: d.level, f: ms(f.frame), p: ms(f.pose), ph: ms(f.poseHz), m: ms(f.mask), mh: ms(f.maskHz), s: ms(f.seg), sh: ms(f.segHz), d: ms(f.draw), b: d.busy })}{d.dim ? ` · ${t('m.diag.dim')}` : ''}</span> : null}
     </div>
   );
 }
@@ -377,13 +379,12 @@ export function MobileTryOn({ params }) {
         <ModeSwitch mode="live" onChange={(m) => { if (m === 'photo') { liveAI.stop(false); aiLook.stop(); setPhotoMode(true); } }} />
         <button className="cam-btn" onClick={() => (liveAI.live ? liveAI.flip(garmentNow()) : engine.current?.switchCamera().catch((e) => setCam({ error: e.code })))} aria-label={t('m.switchCam')}><IconSwitch /></button>
       </div>
-      {!liveAI.live && !aiLook.look && <div className="cam-status" role="button" tabIndex={0} aria-expanded={diag || !!stat.stuck} title={t('m.diag.show')}
+      {!liveAI.live && !aiLook.look && <div className="cam-status" role="button" tabIndex={0} aria-expanded={diag || !!stat.stuck} title={t('m.diag.show')} data-level={stat.lite || 0}
         onClick={() => setDiag((v) => !v)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setDiag((v) => !v); } }}>
         <span className={`status-dot ${stat.tracking ? 'on' : ''}`} />
         {!cam.ok ? t('m.cameraStarting') : !stat.model ? (stat.modelError ? t('m.noModel') : t('m.loadingModel')) : stat.tracking ? t('m.tracking') : t('m.searching')}
         {stat.tracking && stat.fitted ? <span className="muted"> · {t('m.fitted')}</span> : null}
         {stat.fps ? <span className="muted"> · {stat.fps} FPS</span> : null}
-        {stat.lite ? <span className="muted" data-lite={stat.lite}> · {t('m.lite')}</span> : null}
         <span className="cam-mode">{t('tryon.kindAr')}</span>
       </div>}
       {!liveAI.live && !aiLook.look && cam.ok && (diag || stat.stuck) && <CamDiag engineRef={engine} />}

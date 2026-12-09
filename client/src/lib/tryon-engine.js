@@ -31,6 +31,33 @@ const stamp = (lmk) => { const t = Math.max((lmk.noirTs || 0) + 1, performance.n
 // сколько ждать позу от одного варианта, прежде чем пробовать следующий
 const POSE_PATIENCE = 5000;
 
+/**
+ * Ступени скорости живой примерки. Тяжёлых расчётов три: нейросеть позы (с чтением силуэта из видеокарты),
+ * нейросеть одежды и карта света. Если делать всё в одном кадре, телефон не успевает за камерой, поэтому
+ * на ступенях 1–3 они разнесены по разным кадрам, а между расчётами позы точки тела продолжают движение.
+ *   pose  — поза считается в каждом N-м кадре;
+ *   mask  — силуэт читается при каждом N-м расчёте позы;
+ *   slots — чем заняты кадры между позами (по кругу): seg — нейросеть одежды, lum — карта света, rest — только рисование;
+ *   scale — во сколько раз уменьшен расчёт вещи;
+ *   reuse — в кадре с тяжёлым расчётом (поза, нейросеть одежды) вещь заново не рисуется: берётся её прошлый рисунок,
+ *           сдвинутый вслед за плечами. Тогда каждый кадр укладывается в 33 мс, даже если экран обновляется 30 раз
+ *           в секунду (режим энергосбережения) и «догнать» опоздание следующим тактом нельзя.
+ * Картинка с камеры на всех ступенях остаётся в полной чёткости, а кадр для нейросети позы — одного размера:
+ * её силуэт сглаживается по соседним кадрам, и менять размер на ходу нельзя.
+ */
+const PLAN = [
+  { pose: 1, mask: 1, slots: [], scale: 1, segMin: 2 },
+  { pose: 2, mask: 1, slots: ['seg', 'lum'], scale: 1, segMin: 2 },
+  { pose: 2, mask: 2, slots: ['seg', 'lum', 'rest'], scale: 0.85, segMin: 3 },
+  { pose: 3, mask: 2, slots: ['seg', 'rest', 'lum', 'rest'], scale: 0.7, segMin: 4 },
+  { pose: 3, mask: 2, slots: ['seg', 'rest', 'lum', 'rest'], scale: 0.7, segMin: 4, reuse: true },
+];
+const TOP_LEVEL = PLAN.length - 1;
+// ступень, на которой это устройство успевало за камерой в прошлый раз: с неё и начинаем
+const LEVEL_KEY = 'noir_fit_level';
+const levelStored = () => { try { const v = Number(localStorage.getItem(LEVEL_KEY)); return v >= 1 && v <= TOP_LEVEL ? Math.round(v) : 0; } catch { return 0; } };
+const levelStore = (v) => { try { if (v > 0) localStorage.setItem(LEVEL_KEY, String(v)); else localStorage.removeItem(LEVEL_KEY); } catch { /* приватный режим */ } };
+
 // Индексы точек MediaPipe Pose
 const L = { nose: 0, lEar: 7, rEar: 8, lSh: 11, rSh: 12, lHip: 23, rHip: 24, lKnee: 25, rKnee: 26, lAnk: 27, rAnk: 28, lHeel: 29, rHeel: 30, lToe: 31, rToe: 32 };
 
@@ -320,6 +347,10 @@ function segmentStill(seg, canvas) {
 
 // камера даёт около 30 кадров в секунду: чаще обрабатывать незачем (29 мс — с запасом на неровный такт экрана)
 const FRAME_MS = 29;
+// Расписание кадров. Камера даёт кадр раз в 33,3 мс. Если расчёт кадра затянулся и мы взяли его позже срока,
+// следующий кадр можно взять раньше (но не ближе 12 мс к прошлому) — так опоздание не копится и кадры не теряются.
+// Раньше после каждого опоздания следующий кадр ждал полные 29 мс, и за секунду набегало по 5–6 потерянных кадров.
+const FRAME_STEP = 1000 / 30, FRAME_TOL = FRAME_STEP - FRAME_MS, FRAME_GAP = 12;
 
 const mpPromises = {};
 const mpReady = {}; // уже созданные нейросети позы: 'VIDEO:GPU' → объект
@@ -454,6 +485,8 @@ export class TryOnEngine {
     this.smooth = null; this.showSkeleton = false; this.showSilhouette = false; this.fit = true; this.maskAt = 0;
     this.lastTs = -1; this.frames = 0; this.fpsAt = performance.now(); this.fps = 0;
     this.maskCanvas = document.createElement('canvas');
+    // автопроверкам нужен доступ к движку (скорость точек, ступень); на сайте этой функции нет
+    if (typeof window !== 'undefined' && typeof window.__NOIR_TEST_ENGINE === 'function') window.__NOIR_TEST_ENGINE(this);
   }
 
   static check() {
@@ -624,8 +657,16 @@ export class TryOnEngine {
       this.stuckAt = this.stuckAt || t0;
       if (t0 - this.stuckAt > 400) this.noClock = true;
     }
-    const due = since >= FRAME_MS && (moved || this.noClock);
-    if (!due && sig === this.drawSig && since < 250) { this.second(t0, null); return; }
+    const onTime = t0 >= (this.dueAt || 0) - FRAME_TOL;
+    const due = onTime && (moved || this.noClock);
+    if (!due && sig === this.drawSig && since < 250) {
+      // к расчёту готовы, а нового кадра ещё нет: это камера даёт кадры реже, а не мы не успеваем
+      if (onTime && since >= FRAME_MS) this.waiting = true;
+      this.second(t0, null); return;
+    }
+    if (this.waiting) { this.waits = (this.waits || 0) + 1; this.waiting = false; }
+    // срок следующего кадра: по расписанию (33,3 мс от срока этого), запас опоздания — не больше одного кадра
+    this.dueAt = Math.max(Math.max(this.dueAt || 0, t0 - FRAME_STEP) + FRAME_STEP, t0 + FRAME_GAP + FRAME_TOL);
     this.drawTs = v.currentTime; this.drawSig = sig; this.drawAt = t0;
     this.tick = (this.tick || 0) + 1;
     const ctx = this.ctx;
@@ -634,21 +675,31 @@ export class TryOnEngine {
     this.drawVideoSpace(ctx, v, g);
 
     let status = { tracking: false };
-    // на слабом телефоне нейросеть позы работает через кадр, а нейросеть одежды — в кадрах между ними
+    const tm = this.tm || (this.tm = { pose: 0, poseN: 0, mask: 0, maskN: 0, seg: 0, segN: 0, draw: 0 });
+    const plan = PLAN[this.q ? this.q.level : 0];
     const pe = this.poseEvery || 1;
-    const poseTick = pe < 2 || this.tick % pe === 0;
+    const need = this.needs();
     const newFrame = v.currentTime !== this.lastTs || this.noClock;
-    if (this.landmarker && newFrame && !poseTick && this.segmenter && this.smooth) {
-      this.segFrame = (this.segFrame || 0) + 1;
-      if (this.segFrame % Math.max(1, Math.round((this.segEvery || 2) / 2)) === 0) this.runSeg(v, false);
-    }
+    // камера даёт кадры редко (в темноте) и времени между ними хватает на всё — тогда поза считается в каждом кадре
+    const sparse = pe > 1 && !!this.sparse;
+    // пока человека нет в кадре, ищем его в каждом кадре — так вещь появляется без задержки
+    const poseTick = pe < 2 || sparse || !this.smooth || this.tick % pe === 0;
+    let posed = false, heavy = false;
     if (this.landmarker && newFrame && poseTick) {
+      heavy = true;
       this.lastTs = v.currentTime;
+      const tp = performance.now();
       const res = this.poseDetect(v);
       const lm = firstPose(res);
+      const tq = performance.now();
+      tm.pose += tq - tp; tm.poseN += 1;
+      let maskNew = false;
       if (res && res.segmentationMasks && res.segmentationMasks[0]) {
         const mask = res.segmentationMasks[0];
-        if (lm) this.updateMask(mask);
+        // силуэт читается из видеокарты отдельной дорогой операцией: только когда он нужен вещи, на ступенях 2–3 — через раз
+        this.poseN = (this.poseN || 0) + 1;
+        if (lm && need.mask && (!this.maskAt || tq - this.maskAt > 400 || this.poseN % plan.mask === 0)) { this.updateMask(mask); maskNew = true; tm.mask += performance.now() - tq; tm.maskN += 1; }
+        else if (!need.mask && this.maskAt && tq - this.maskAt > 1000) this.maskAt = 0; // старым силуэтом никто не воспользуется
         try { mask.close(); } catch { /* old API */ }
       }
       this.poseWatch(t0, !!lm, v);
@@ -656,20 +707,37 @@ export class TryOnEngine {
         // Сглаживание по времени: вещь идёт за телом без «резинки». Чем больше прошло с прошлой позы, тем меньше
         // от неё остаётся (за 17 мс — 40%, за 33 мс — 16%), так что на 30 и на 60 расчётах в секунду движение одинаковое.
         const gap = this.lastPose ? performance.now() - this.lastPose : 33;
-        const keep = this.smooth && this.smooth.length === lm.length ? Math.min(0.4, Math.max(0.12, 0.4 ** (gap / 16.7))) : 0;
-        this.smooth = keep ? lm.map((p, i) => ({ x: this.smooth[i].x * keep + p.x * (1 - keep), y: this.smooth[i].y * keep + p.y * (1 - keep), visibility: p.visibility })) : lm;
+        const prev = this.smooth && this.smooth.length === lm.length ? this.smooth : null;
+        const keep = prev ? Math.min(0.4, Math.max(0.12, 0.4 ** (gap / 16.7))) : 0;
+        this.smooth = keep ? lm.map((p, i) => ({ x: prev[i].x * keep + p.x * (1 - keep), y: prev[i].y * keep + p.y * (1 - keep), visibility: p.visibility })) : lm;
+        this.vel = this.speed(prev, this.smooth, gap);
         this.lastPose = performance.now();
-        if (pe < 2) {
+        this.cur = this.smooth;
+        if (maskNew) this.maskPose = this.poseRef(this.smooth);
+        posed = true;
+        if (pe < 2 && need.seg) {
           this.segFrame = (this.segFrame || 0) + 1;
-          if (this.segmenter && this.segFrame % (this.segEvery || 2) === 0) this.runSeg(v, false);
+          if (this.segmenter && (this.segFrame % (this.segEvery || 2) === 0 || this.segDue(tq))) this.runSeg(v, false);
         }
-      } else if (this.lastPose && performance.now() - this.lastPose > 400) { this.smooth = null; this.maskAt = 0; }
+      } else if (this.lastPose && performance.now() - this.lastPose > 400) { this.smooth = null; this.cur = null; this.vel = null; this.maskAt = 0; }
+    }
+    // кадр без расчёта позы: точки тела продолжают движение, а время кадра достаётся одному из других расчётов
+    if (this.smooth && (!posed || sparse)) {
+      if (!posed) this.cur = this.predict();
+      if (this.landmarker && newFrame && plan.slots.length) {
+        const what = plan.slots[(this.slot = (this.slot || 0) + 1) % plan.slots.length];
+        if (need.seg && this.segmenter && (what === 'seg' || this.segDue(t0))) { this.runSeg(v, false); heavy = true; }
+        else if (what !== 'rest') this.lumTick = this.tick;
+      }
     }
     if (this.smooth) {
-      const P = this.smooth.map((p) => this.toScreen(p, g));
-      const hint = this.drawGarment(P, g);
+      const td = performance.now();
+      const P = (this.cur || this.smooth).map((p) => this.toScreen(p, g));
+      // при редких кадрах камеры (sparse) поза считается в каждом кадре — там времени хватает и на полный рисунок вещи
+      const hint = plan.reuse && !sparse ? this.drawReused(P, g, sig, heavy) : this.drawGarment(P, g);
       if (this.showSilhouette) this.drawContour(g);
       if (this.showSkeleton) this.drawSkeleton(P);
+      tm.draw += performance.now() - td;
       status = { tracking: true, hint, fitted: this.lastFitted };
     } else if (this.landmarker) status = { tracking: false, hint: 'NO_BODY' };
 
@@ -680,6 +748,50 @@ export class TryOnEngine {
     this.second(now, status);
   }
 
+  /**
+   * Ступень 4. Вещь рисуется на отдельный прозрачный холст и уже с него — на картинку с камеры. В кадре, где был тяжёлый
+   * расчёт (поза или нейросеть одежды), вещь заново не рисуется: её прошлый рисунок сдвигается и масштабируется
+   * вслед за плечами. Рисунку при этом не больше четверти секунды; сменилась вещь, режим или размер холста — рисуем заново.
+   */
+  drawReused(P, g, sig, heavy) {
+    const now = performance.now();
+    const o = this.over || (this.over = { c: document.createElement('canvas'), at: 0 });
+    const c = o.c;
+    if (c.width !== g.w || c.height !== g.h) { c.width = g.w; c.height = g.h; o.at = 0; }
+    const ref = this.poseRef(this.cur || this.smooth);
+    if (heavy && o.at && o.sig === sig && now - o.at < 250 && o.ref && ref && o.ref.sw > 1e-3) {
+      const k = Math.min(1.25, Math.max(0.8, ref.sw / o.ref.sw));
+      const a = this.toScreen(o.ref, g), b = this.toScreen(ref, g);
+      const ctx = this.ctx;
+      ctx.save(); ctx.translate(b.x, b.y); ctx.scale(k, k); ctx.translate(-a.x, -a.y); ctx.drawImage(c, 0, 0); ctx.restore();
+      this.lastFitted = o.fitted;
+      return o.hint;
+    }
+    const x = c.getContext('2d'), real = this.ctx;
+    x.setTransform(1, 0, 0, 1, 0, 0); x.globalAlpha = 1; x.globalCompositeOperation = 'source-over'; x.filter = 'none';
+    x.clearRect(0, 0, g.w, g.h);
+    this.ctx = x;
+    try { o.hint = this.drawGarment(P, g); } finally { this.ctx = real; }
+    o.fitted = this.lastFitted; o.ref = ref; o.sig = sig; o.at = now;
+    real.drawImage(c, 0, 0);
+    return o.hint;
+  }
+
+  /**
+   * Что нужно текущей вещи от тяжёлых расчётов. Кепка, сумка и простое наложение (без посадки «по фигуре»)
+   * обходятся одной позой — силуэт из видеокарты для них не читается и нейросеть одежды не запускается.
+   * Раньше оба расчёта шли всегда, даже когда их результат никуда не попадал.
+   */
+  needs() {
+    const grp = this.group, fit = this.fit !== false && !!this.garment;
+    const lower = grp === 'pants' || grp === 'shorts' || grp === 'skirt';
+    const seg = fit && (grp === 'top' || grp === 'dress' || (lower && !this.photoBox));
+    const mask = (fit && (grp === 'top' || grp === 'dress' || lower || grp === 'shoes')) || !!this.showSilhouette;
+    return { mask, seg, key: `${mask ? 1 : 0}${seg ? 1 : 0}` };
+  }
+  /** Маска одежды устарела (например, только что сменили вещь), а недавно её не считали — пора считать вне очереди */
+  segDue(now) { return !this.segFresh() && now - (this.segRunAt || 0) > 250; }
+
   /** Раз в секунду: сколько кадров обработано, насколько занят телефон — и регулятор нагрузки */
   second(now, status) {
     if (status) this.lastStatus = status;
@@ -688,6 +800,7 @@ export class TryOnEngine {
     this.fps = Math.round((this.frames * 1000) / dt);       // обработано кадров камеры в секунду — это число видит человек
     this.tps = Math.round(((this.ticks || 0) * 1000) / dt); // тактов экрана в секунду: мало — телефон не успевает
     this.busy = Math.min(1, (this.work || 0) / dt);         // доля времени, занятая примеркой
+    this.measure(dt);
     this.frames = 0; this.ticks = 0; this.work = 0; this.fpsAt = now;
     const st = this.lastStatus || { tracking: false };
     this.govern(now, st.tracking);
@@ -697,38 +810,121 @@ export class TryOnEngine {
   }
 
   /**
-   * Регулятор нагрузки. Раз в секунду смотрит, успевает ли телефон: сколько тактов экрана прошло (tps)
-   * и какую долю времени заняла примерка (busy).
-   * Не успевает (меньше 18 тактов) несколько секунд подряд — ступень вниз: перекраска считается в меньшем разрешении,
-   * нейросети позы и одежды работают реже, размытие отключается. Успевает, но занят почти всё время (больше 90%) —
-   * только первая, самая мягкая ступень: телефон меньше греется, а кнопки отзываются сразу.
+   * Замеры за секунду: сколько миллисекунд уходит на кадр и на каждый тяжёлый расчёт — видно в диагностике,
+   * по ним же работает регулятор скорости.
+   */
+  measure(dt) {
+    const tm = this.tm, n = Math.max(1, this.frames);
+    if (tm) {
+      this.perf = {
+        frame: (this.work || 0) / n, draw: tm.draw / n,
+        pose: tm.poseN ? tm.pose / tm.poseN : 0, poseHz: (tm.poseN * 1000) / dt,
+        mask: tm.maskN ? tm.mask / tm.maskN : 0, maskHz: (tm.maskN * 1000) / dt,
+        seg: tm.segN ? tm.seg / tm.segN : 0, segHz: (tm.segN * 1000) / dt,
+      };
+      const c = this.cost || (this.cost = { pose: 0, mask: 0, seg: 0, draw: 0 });
+      if (tm.poseN) c.pose = this.perf.pose;
+      if (tm.maskN) c.mask = this.perf.mask;
+      if (tm.segN) c.seg = this.perf.seg;
+      if (this.frames) c.draw = this.perf.draw;
+      this.tm = { pose: 0, poseN: 0, mask: 0, maskN: 0, seg: 0, segN: 0, draw: 0 };
+    }
+    // доля кадров, которых мы ждали от камеры (а не они нас)
+    this.waitShare = this.frames ? Math.min(1, (this.waits || 0) / this.frames) : 0;
+    this.waits = 0;
+    // частота камеры — как её сообщает браузер (обычно 30 кадров в секунду)
+    let cam = 0;
+    try { cam = Number(this.stream.getVideoTracks()[0].getSettings().frameRate) || 0; } catch { cam = 0; }
+    this.cam = Math.max(10, Math.min(60, cam || 30));
+  }
+
+  /**
+   * Регулятор скорости. Раз в секунду смотрит, успевает ли примерка за камерой: кадр камеры приходит раз в 33 мс,
+   * и если расчёт одного кадра в среднем дольше (или кадров обработано заметно меньше, чем даёт камера, хотя
+   * свободных тактов экрана почти нет) — мы отстаём. Отстаём несколько секунд подряд — ступень вниз (см. PLAN):
+   * тяжёлые расчёты расходятся по разным кадрам, потом реже читается силуэт и чуть уменьшается расчёт вещи.
    * Запас по скорости держится долго — ступень вверх.
-   * Картинка с камеры всегда остаётся в полной чёткости: уменьшается только расчёт вещи, а её края и так мягкие.
-   * Первые секунды после появления человека не в счёт: нейросети в это время «разогреваются», и это не слабость телефона.
+   * Раньше регулятор смотрел только на такты экрана и занятость и не замечал, что обработано 16 кадров из 30.
+   * Если кадров мало из-за самой камеры (в темноте она снимает реже), ступень не снижается: это не наша задержка.
+   * Узнаём это так: почти перед каждым кадром был такт экрана, когда мы уже были готовы считать, а кадра ещё не было.
+   * Первые секунды после появления человека не в счёт: нейросети в это время «разогреваются».
+   * Найденная ступень запоминается для устройства: в следующий раз примерка сразу идёт на ней.
+   * Ступень своя для каждого набора расчётов (см. needs): лёгкой вещи замедление тяжёлой не достаётся.
    */
   govern(now, tracking) {
     if (this.fullRes || this.autoQuality === false) return;
     if (typeof window !== 'undefined' && window.__NOIR_TEST_LANDMARKER && !window.__NOIR_TEST_GOVERNOR) return; // в проверках картинка должна быть одной и той же
-    const q = this.q || (this.q = { level: 0, low: 0, high: 0, at: now, ups: 0 });
-    if ((typeof document !== 'undefined' && document.hidden) || !tracking) { q.low = 0; q.high = 0; q.seen = 0; return; }
+    let q = this.q;
+    if (!q) q = this.q = { level: 0, low: 0, high: 0, at: now, ups: 0, by: {}, key: '' };
+    // У каждого набора расчётов своя ступень: худи «по фигуре» (силуэт + нейросеть одежды) телефону тяжело,
+    // а кепке хватает одной позы — ей ступень ни к чему. Для самого тяжёлого набора ступень помнится между запусками.
+    const key = this.needs().key;
+    if (key !== q.key) {
+      if (q.key) q.by[q.key] = q.level;
+      q.key = key;
+      const lv = q.by[key] != null ? q.by[key] : key === '11' ? levelStored() : 0;
+      q.low = 0; q.high = 0; q.seen = 0; q.ups = 0; q.at = now;
+      if (lv !== q.level) { q.level = lv; this.applyQuality(); }
+    }
+    if ((typeof document !== 'undefined' && document.hidden) || !tracking) { q.low = 0; q.high = 0; q.seen = 0; this.sparse = false; this.camSlow = false; return; }
     q.seen = q.seen || now;
-    if (now - q.seen < 3000) return;
+    if (now - q.seen < 2000) return;
     const tps = this.tps == null ? this.fps : this.tps, busy = this.busy || 0;
-    const slow = tps < 18 || (q.level === 0 && busy > 0.9);
-    const spare = tps >= 28 && busy < 0.45;
+    const target = Math.min(30, this.cam || 30);            // больше 30 кадров в секунду примерка не обрабатывает
+    // Кадров меньше обещанного, но почти каждого мы ждали сами: значит, реже снимает камера (так бывает в темноте).
+    // Тогда времени на кадр больше — считаем от настоящего промежутка между кадрами и ступень не снижаем.
+    const camSlow = (this.waitShare || 0) > 0.5 && this.fps < target * 0.9;
+    this.camSlow = camSlow;
+    const gap = camSlow ? 1000 / Math.max(10, this.fps) : 1000 / target;
+    const budget = gap * 0.85;                               // столько миллисекунд можно тратить на кадр, чтобы успевать
+    const frameMs = this.perf ? this.perf.frame : 0;
+    const c = this.cost || { pose: 0, mask: 0, seg: 0, draw: 0 };
+    // камера снимает редко и все расчёты помещаются в один кадр — считаем их вместе, как на ступени 0
+    this.sparse = camSlow && this.fps <= 22 && c.pose + c.mask + c.seg + c.draw < budget;
+    // расчёт кадра не помещается между кадрами камеры — или кадров мало, а свободных тактов экрана почти нет
+    const behind = !camSlow && (frameMs > budget || (this.fps < target * 0.82 - 0.5 && tps < this.fps * 1.6 + 2));
+    const slow = behind || tps < 18 || (q.level === 0 && busy > 0.9);
+    const spare = !behind && tps >= 28 && busy < 0.45 && frameMs < budget * 0.55;
     if (slow) { q.low += 1; q.high = 0; } else if (spare) { q.high += 1; q.low = 0; } else { q.low = 0; q.high = 0; }
-    if (q.low >= (q.level >= 1 ? 3 : 2) && q.level < 3) { q.level += 1; q.low = 0; q.at = now; this.applyQuality(); }
-    else if (q.high >= 8 && q.level > 0 && q.ups < 2 && now - q.at > 12000) { q.level -= 1; q.high = 0; q.ups += 1; q.at = now; this.applyQuality(); }
+    // ступень запоминается для устройства, только если её выбрали при обычной работе камеры
+    const keep = key === '11';
+    // кадр считается в полтора с лишним раза дольше, чем можно, — первой ступени заведомо не хватит, сразу вторая
+    const step = q.level === 0 && frameMs > budget * 1.6 ? 2 : 1;
+    const top = typeof window !== 'undefined' && window.__NOIR_TEST_MAXLEVEL != null ? Math.min(TOP_LEVEL, window.__NOIR_TEST_MAXLEVEL) : TOP_LEVEL;
+    if (q.low >= (q.level >= 1 ? 3 : 2) && q.level < top) { q.level = Math.min(top, q.level + step); q.low = 0; q.at = now; this.applyQuality(); if (keep) levelStore(q.level); }
+    else if (q.high >= 8 && q.level > 0 && q.ups < 2 && now - q.at > 12000) { q.level -= 1; q.high = 0; q.ups += 1; q.at = now; this.applyQuality(); if (keep && !camSlow) levelStore(q.level); }
   }
 
   applyQuality() {
-    const lv = this.q ? this.q.level : 0;
-    this.qScale = [1, 0.78, 0.6, 0.48][lv];
-    this.poseEvery = lv >= 2 ? 2 : 1;
-    this.segMin = [2, 3, 4, 6][lv];
-    this.lite = lv >= 1;
-    this.tinyCache = null;
+    const plan = PLAN[this.q ? this.q.level : 0];
+    this.qScale = plan.scale;
+    this.poseEvery = plan.pose;
+    this.segMin = plan.segMin;
+    this.lite = plan.scale < 1; // размытие краёв — только пока расчёт вещи идёт в полном размере
+    this.tinyCache = null; this.shadeCache = null; this.slot = 0;
     this.rev = (this.rev || 0) + 1;
+  }
+
+  /** Скорость точек тела (доля кадра в миллисекунду) между двумя расчётами позы; дрожание точек движением не считается */
+  speed(prev, next, gap) {
+    if (!prev || !next || prev.length !== next.length || !(gap > 4 && gap < 180)) return null;
+    const old = this.vel;
+    return next.map((p, i) => {
+      let vx = (p.x - prev[i].x) / gap, vy = (p.y - prev[i].y) / gap;
+      const m = Math.hypot(vx, vy);
+      if (m * 33 < 0.0015) { vx = 0; vy = 0; } // меньше 0,15% кадра за кадр — шум нейросети
+      else if (m > 0.0018) { vx *= 0.0018 / m; vy *= 0.0018 / m; } // не быстрее 6% кадра за кадр
+      return old && old[i] ? { x: old[i].x * 0.4 + vx * 0.6, y: old[i].y * 0.4 + vy * 0.6 } : { x: vx, y: vy };
+    });
+  }
+
+  /** Между расчётами позы точки тела продолжают движение с прежней скоростью (с запасом в меньшую сторону) */
+  predict() {
+    const s = this.smooth, vel = this.vel;
+    if (!s || !vel || vel.length !== s.length || !this.lastPose) return s;
+    const age = Math.min(70, performance.now() - this.lastPose) * 0.8;
+    if (!(age > 0)) return s;
+    return s.map((p, i) => ({ x: p.x + vel[i].x * age, y: p.y + vel[i].y * age, visibility: p.visibility }));
   }
 
   /** Маска фигуры: белый с прозрачностью = уверенность модели (мягкие края) */
@@ -1099,13 +1295,15 @@ export class TryOnEngine {
     const w = Math.max(1, Math.round(vw * k)), h = Math.max(1, Math.round(vh * k));
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
     c.getContext('2d').drawImage(src, 0, 0, w, h);
-    const pose = still ? null : this.poseRef(this.smooth);
+    const pose = still ? null : this.poseRef(this.cur || this.smooth);
     const handle = (r) => { const m = r && r.categoryMask; if (m && this.updateSeg(m, still ? null : this.smooth)) this.segPose = pose; };
     try {
       if (still) this.segmenter.segment(c, handle);
       else this.segmenter.segmentForVideo(c, (this.segTs = Math.max((this.segTs || 0) + 1, performance.now())), handle);
     } catch { /* кадр пропущен */ }
     const ms = performance.now() - t0;
+    if (!still) this.segRunAt = t0 + ms;
+    if (this.tm && !still) { this.tm.seg += ms; this.tm.segN += 1; }
     const lo = this.segMin || 2;
     this.segEvery = Math.max(lo, Math.min(Math.max(5, lo), Math.round(ms / 12)));
   }
@@ -1248,7 +1446,8 @@ export class TryOnEngine {
     const inp = this.poseDirect || !this.poseIn ? `${v.videoWidth || 0}×${v.videoHeight || 0}` : `${this.poseIn.width}×${this.poseIn.height}`;
     return { mp: n.version || '', delegate: n.delegate || '', direct: !!this.poseDirect, input: inp, video: `${v.videoWidth || 0}×${v.videoHeight || 0}`,
       calls: d.calls, hits: d.hits, errs: d.errs, err: d.err, crashes: d.crashes || 0, crash: d.crash || '', round: this.pw ? this.pw.round : 0, clock: this.noClock ? 'stuck' : 'ok',
-      level: this.q ? this.q.level : 0, seg: this.segmenter ? (this.segDelegate || '?') : '' };
+      level: this.q ? this.q.level : 0, seg: this.segmenter ? (this.segDelegate || '?') : '',
+      perf: this.perf || null, cam: Math.round(this.cam || 0), fps: this.fps || 0, busy: Math.round((this.busy || 0) * 100), dim: !!this.camSlow };
   }
 
   updateSeg(m, lm = null) {
@@ -1292,20 +1491,20 @@ export class TryOnEngine {
   }
 
   /**
-   * Маска одежды считается не в каждом кадре — пока человек двигается, она отстаёт.
-   * Сдвигаем и масштабируем её по плечам: из позы на момент расчёта маски в текущую позу.
+   * Маски (одежда, силуэт) считаются не в каждом кадре — пока человек двигается, они отстают.
+   * Сдвигаем и масштабируем маску по плечам: из позы на момент её расчёта (from) в текущую позу.
    */
-  segShift() {
-    const from = this.segPose, to = this.poseRef(this.smooth);
+  shiftOf(from) {
+    const to = this.poseRef(this.cur || this.smooth);
     if (!from || !to || from.sw < 1e-3) return null;
     const k = Math.min(1.25, Math.max(0.8, to.sw / from.sw));
     if (Math.abs(to.x - from.x) < 1e-3 && Math.abs(to.y - from.y) < 1e-3 && Math.abs(k - 1) < 0.01) return null;
     return { fx: from.x, fy: from.y, tx: to.x, ty: to.y, k };
   }
+  segShift() { return this.shiftOf(this.segPose); }
 
-  /** Маска одежды/кожи в координатах экрана с поправкой на движение */
-  drawSegMask(ctx, src, g) {
-    const sh = this.fullRes ? null : this.segShift();
+  /** Маска в координатах экрана с поправкой на движение */
+  drawShifted(ctx, src, g, sh) {
     if (!sh) { this.drawVideoSpace(ctx, src, g); return; }
     ctx.save();
     if (g.mirror) { ctx.translate(g.w, 0); ctx.scale(-1, 1); }
@@ -1314,6 +1513,10 @@ export class TryOnEngine {
     ctx.drawImage(src, g.dx, g.dy, g.vw * g.s, g.vh * g.s);
     ctx.restore();
   }
+  /** Маска одежды/кожи */
+  drawSegMask(ctx, src, g) { this.drawShifted(ctx, src, g, this.fullRes ? null : this.shiftOf(this.segPose)); }
+  /** Силуэт человека (из нейросети позы) */
+  drawBodyMask(ctx, g) { this.drawShifted(ctx, this.maskCanvas, g, this.fullRes ? null : this.shiftOf(this.maskPose)); }
 
   /**
    * Зона вещи (белым) → две области: ваша одежда в зоне и ваша кожа в зоне (без шеи и кистей).
@@ -1333,7 +1536,7 @@ export class TryOnEngine {
       x.globalCompositeOperation = 'destination-in';
       this.drawSegMask(x, maskC, g);
       // только внутри текущего силуэта: отстающая маска не закрашивает фон рядом с телом
-      if (bodyFresh) this.drawVideoSpace(x, this.maskCanvas, g);
+      if (bodyFresh) this.drawBodyMask(x, g);
       x.globalCompositeOperation = 'source-over';
       return c;
     };
@@ -1403,7 +1606,9 @@ export class TryOnEngine {
     // в камере свет пересчитывается через кадр (он меняется медленно), форма — каждый кадр
     const sig = `${key}|${hex}|${g.w}x${g.h}`;
     const cache = this.tinyCache;
-    const reuse = !photo && cache && cache.sig === sig && this.tick - cache.tick < 2;
+    // на ступенях 1–3 свет пересчитывается только в кадрах, отведённых под него (не в кадре позы и не в кадре нейросети одежды)
+    const sliced = (this.poseEvery || 1) > 1;
+    const reuse = !photo && cache && cache.sig === sig && (sliced ? this.lumTick !== this.tick && this.tick - cache.tick < 16 : this.tick - cache.tick < 2);
     let maps;
     if (reuse) maps = cache.maps;
     else {
@@ -1637,7 +1842,7 @@ export class TryOnEngine {
     this.drawPhotoTop(lctx, P, { A, B, u, n, sw, torso, hem, long });
     // только на человеке: силуэт из нейросети фигуры
     lctx.save(); lctx.globalCompositeOperation = 'destination-in';
-    this.drawVideoSpace(lctx, this.maskAt ? this.maskCanvas : this.unionMask(g), g);
+    if (this.maskAt) this.drawBodyMask(lctx, g); else this.drawSegMask(lctx, this.unionMask(g), g);
     lctx.restore();
     // мягкий свет с кадра (крошечная карта света, без узора старой одежды)
     sctx.setTransform(1, 0, 0, 1, 0, 0); sctx.globalCompositeOperation = 'source-over'; sctx.globalAlpha = 1; sctx.filter = 'none';
@@ -1833,7 +2038,7 @@ export class TryOnEngine {
       lctx.save();
       lctx.globalCompositeOperation = 'destination-in';
       lctx.filter = this.lite ? 'none' : 'blur(2px)';
-      this.drawVideoSpace(lctx, this.maskCanvas, g);
+      this.drawBodyMask(lctx, g);
       lctx.restore();
       // 2) переносим свет и складки с реального кадра на ткань
       sctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -1860,6 +2065,9 @@ export class TryOnEngine {
   /** Карта света фигуры (без фона) по силуэту человека — для мягкой тени на вещи */
   bodyShade(g) {
     if (!this.maskAt) return null;
+    // свет меняется медленно: читать его с холста в каждом кадре незачем (это дорогая операция на телефоне)
+    const sc = this.shadeCache, sliced = (this.poseEvery || 1) > 1;
+    if (!this.fullRes && sc && sc.w === g.w && sc.h === g.h && (sliced ? this.lumTick !== this.tick && this.tick - sc.tick < 16 : this.tick - sc.tick < 2)) return sc.c;
     const { tw, th, lum } = this.lumTiny(g);
     const c = this.bodyTinyC || (this.bodyTinyC = document.createElement('canvas'));
     if (c.width !== tw || c.height !== th) { c.width = tw; c.height = th; }
@@ -1874,7 +2082,16 @@ export class TryOnEngine {
     const avg = sum / ws, bn = boxBlur(num, tw, th, 1), bd = boxBlur(a, tw, th, 1), out = new Float32Array(n);
     for (let i = 0; i < n; i++) out[i] = bd[i] > 0.03 ? bn[i] / bd[i] : avg;
     this.lastLum = { tw, th, lum: out };
-    return this.tinyShade((l) => (0.5 + (l - 0.5) * 0.55) * 1.3);
+    const c2 = this.tinyShade((l) => (0.5 + (l - 0.5) * 0.55) * 1.3);
+    // копия: общий холст тени перерисовывают и другие части примерки
+    if (c2 && !this.fullRes) {
+      const keep = this.shadeKeepC || (this.shadeKeepC = document.createElement('canvas'));
+      if (keep.width !== c2.width || keep.height !== c2.height) { keep.width = c2.width; keep.height = c2.height; }
+      const kx = keep.getContext('2d'); kx.clearRect(0, 0, keep.width, keep.height); kx.drawImage(c2, 0, 0);
+      this.shadeCache = { c: keep, w: g.w, h: g.h, tick: this.tick || 0 };
+      return keep;
+    }
+    return c2;
   }
 
   /** Контур фигуры: светящаяся линия по краю силуэта и лёгкая подсветка фигуры */

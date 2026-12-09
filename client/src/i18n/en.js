@@ -479,7 +479,6 @@ export default {
   'auth.demoQuick': "Demo version: the training accounts open in one click",
   'auth.asCustomer': "Sign in as a customer",
   'auth.asAdmin': "Sign in as the administrator",
-  'm.lite': "light mode",
   'gemini.size': "Result sharpness",
   'gemini.size.1K': "faster and cheaper",
   'gemini.size.2K': "sharper on a phone screen — recommended",
@@ -524,4 +523,6 @@ export default {
   'm.diag.show': "show diagnostics",
   'm.diag.crash': "frame failures {n}",
   'photo.ctaNote': "The neural network redraws your photo with this item — usually within a minute",
+  'm.diag.perf': "Camera {cam} fps · processed {fps} · level {lv} · busy {b}%. Frame {f} ms: pose {p} ms ×{ph} · silhouette {m} ×{mh} · clothes {s} ×{sh} · garment {d}",
+  'm.diag.dim': "the camera is delivering fewer frames than usual — this happens in low light",
 };
